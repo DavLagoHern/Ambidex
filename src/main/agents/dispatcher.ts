@@ -5,6 +5,7 @@ import { titleFromPrompt } from '@shared/chat'
 import { AGENT_REFERENCE, CONTINUATION_CONFIRMATION, aiRoutePrompt, Classification, clearTaskCategory, decideRoute, difficultyCriteria, EFFORT_CONFIDENCE, EFFORT_NAMES, explicitDelegation, analyzeRoutePrompt, pickEffort, pickModel, weeklyHeadroom, requestsComputerControl, requestsImageGeneration, RouteContext, routeCategories, TIER_LABELS } from '@shared/router'
 import type { Store } from '../db/store'
 import type { SessionService } from './service'
+import { logger } from '../logger'
 
 const NEW_TITLE = 'Nueva conversación'
 
@@ -20,7 +21,9 @@ export interface DispatcherDeps {
   jev?: {
     classify: (
       text: string,
-      ctx: { previousAgent?: string; previousRequest?: string; difficulty?: boolean; categories?: Record<string, string>; difficultyCriteria?: Record<ModelTier, string> }
+      ctx: { previousAgent?: string; previousRequest?: string; difficulty?: boolean; categories?: Record<string, string>; difficultyCriteria?: Record<ModelTier, string> },
+      timeoutMs?: number,
+      budgetMs?: number
     ) => Promise<Classification>
   }
   // modelos que ofrece cada CLI instalado (para no elegir uno que no exista y para nombrarlo)
@@ -146,10 +149,13 @@ export class Dispatcher {
     const message = t.replace(/^@(claude|codex)\b\s*/i, '') || t
     const s = this.d.settings()
     const categories = Object.fromEntries(routeCategories(s).map((c) => [c.id, c.description.trim() || c.label]))
-    return within(
-      this.d.jev.classify(message, { previousAgent: ctx.lastAgent && AGENT_NAMES[ctx.lastAgent], previousRequest, difficulty, categories, difficultyCriteria: difficultyCriteria(s) }),
-      budget
+    const t0 = Date.now()
+    const cls = await within(
+      this.d.jev.classify(message, { previousAgent: ctx.lastAgent && AGENT_NAMES[ctx.lastAgent], previousRequest, difficulty, categories, difficultyCriteria: difficultyCriteria(s) }, 4000, budget),
+      budget + 250
     )
+    logger.info('router.understand', { ms: Date.now() - t0, budget, answered: cls !== undefined })
+    return cls
   }
 
   private async decide(thread: ThreadMeta, text: string, override?: AgentId, pins?: PinSet): Promise<RouteDecision> {
@@ -214,7 +220,9 @@ export class Dispatcher {
     try {
       const last = ctx.lastAgent && thread ? this.sessionOf(thread, ctx.lastAgent) : undefined
       const cwd = (thread && this.d.store.getProject(thread.projectId)?.path) ?? process.cwd()
+      const t0 = Date.now()
       const out = await within(this.d.aiRoute(analyzeRoutePrompt(t, ctx, last ? this.d.store.lastUserText(last.id) : undefined), cwd), 8000)
+      logger.info('router.analyze', { ms: Date.now() - t0, answered: out !== undefined })
       const m = out?.match(/\{[\s\S]*\}/)
       const j = m ? JSON.parse(m[0]) : null
       if (j?.agent !== 'claude' && j?.agent !== 'codex') return

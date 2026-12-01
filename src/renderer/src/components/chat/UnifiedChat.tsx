@@ -209,10 +209,10 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
   const [menu, setMenu] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   useAutosize(ta, text)
-  // al empezar a escribir se despierta Jev (tarda ~4 s en arrancar): así decide él al enviar y no las reglas
+  // Jev tarda 4-8 s en arrancar: se despierta al abrir el chat (y de nuevo al escribir) para que decida él al enviar y no las reglas
   const typing = text.length > 0
   useEffect(() => {
-    if (!typing || target === 'team' || Date.now() - lastWarm < 60_000) return
+    if (target === 'team' || Date.now() - lastWarm < 60_000) return
     lastWarm = Date.now()
     api.jev.warm().catch(() => {})
   }, [typing, target])

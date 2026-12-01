@@ -143,21 +143,23 @@ describe('Jev (modelo local del enrutado)', () => {
     expect(again.ms).toBe(0)
     expect(readFileSync(join(dir, 'jevos-v5', 'requests.log'), 'utf8').trim().split('\n')).toHaveLength(1)
 
-    // con la dificultad, una sola petición más con una tercera pregunta (difícil / sencilla)
+    // con la dificultad, una segunda petición después de la de a quién va, solo con el mensaje
     const hard = await jev.classify('Refactoriza la arquitectura de pagos', { difficulty: true })
     expect(hard).toMatchObject({ tier: 'hard' })
-    const req2 = JSON.parse(readFileSync(join(dir, 'jevos-v5', 'requests.log'), 'utf8').trim().split('\n')[1])
-    expect(Object.keys(req2.questions)).toEqual(['category', 'ultra', 'difficulty'])
-    expect(Object.keys(req2.questions.difficulty.criteria)).toEqual(['hard', 'easy'])
+    const lines = readFileSync(join(dir, 'jevos-v5', 'requests.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    expect(Object.keys(lines[1].questions)).toEqual(['category'])
+    expect(Object.keys(lines[2].questions)).toEqual(['ultra', 'difficulty'])
+    expect(lines[2].state).toEqual({ message: 'Refactoriza la arquitectura de pagos' })
+    expect(Object.keys(lines[2].questions.difficulty.criteria)).toEqual(['hard', 'easy'])
     expect(await jev.test('cambia el color del botón')).toMatchObject({ tier: 'easy' })
 
     // tus tipos de tarea y tus criterios de dificultad (Ajustes) son lo que lee Jev
     const mine = { debug: 'arreglar algo que falla', 'c-pagos': 'cualquier cosa de pagos, Stripe o facturación' }
     const levels = { hard: 'pagos o datos de clientes', easy: 'textos y colores' }
     await jev.classify('Revisa el cobro con Stripe', { categories: mine, difficulty: true, difficultyCriteria: levels })
-    const req3 = JSON.parse(readFileSync(join(dir, 'jevos-v5', 'requests.log'), 'utf8').trim().split('\n').at(-1)!)
+    const [req3, req3d] = readFileSync(join(dir, 'jevos-v5', 'requests.log'), 'utf8').trim().split('\n').slice(-2).map((l) => JSON.parse(l))
     expect(req3.questions.category.criteria).toEqual(mine)
-    expect(req3.questions.difficulty.criteria).toEqual(levels)
+    expect(req3d.questions.difficulty.criteria).toEqual(levels)
 
     // lo que entiende Jev pasa por tus preferencias: depurar → Codex
     const d = decideRoute('El botón de pagar da un error en el móvil', ctx('claude'), c)

@@ -16,6 +16,7 @@
     "dist": "npm run build && node scripts/sign.mjs",
     "dist:dmg": "tauri build --bundles app,dmg",
     "install:app": "node scripts/install-app.mjs",
+    "reinstall": "npm run build && npm run install:app",
     "icon": "sips -s format png build/icon.icns --out build/icon.png",
     "build:assets": "node scripts/build-engine.mjs && vite build",
     "dev:assets": "node scripts/dev-assets.mjs",

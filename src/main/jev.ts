@@ -8,7 +8,6 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { JevStatus, JevTest, ModelTier, RouteCategory } from '@shared/types'
 import { AGENT_REFERENCE, CATEGORY_CRITERIA, DIFFICULTY_CRITERIA } from '@shared/router'
-import type { Classification } from '@shared/router'
 import { killGroup, pidMatches } from './agents/runner'
 
 // Jev / jevos (github.com/feder-cr/jev, MIT): modelo local de ~0,9B que solo toma decisiones (sí/no, elegir
@@ -113,7 +112,7 @@ export class Jev {
   private idle?: ReturnType<typeof setTimeout>
   private abort?: AbortController
   private st: JevStatus
-  private cache = new Map<string, Classification & { probabilities: Partial<Record<RouteCategory, number>>; followP?: number; tierConfidence?: number; delegate?: 'codex' | 'claude' | 'other'; ultra?: number; delegateConfidence?: number }>()
+  private answered = new Map<string, Answers>()
   private inFlight = new Map<string, Promise<Answers>>()
   private fetch: typeof fetch
 
@@ -228,7 +227,7 @@ export class Jev {
   async remove() {
     await this.stop()
     rmSync(this.home, { recursive: true, force: true })
-    this.cache.clear()
+    this.answered.clear()
     this.refresh()
     this.set({ error: undefined })
   }
@@ -332,7 +331,7 @@ export class Jev {
   private touch() {
     clearTimeout(this.idle)
     // libera ~1 GB de memoria cuando no se usa
-    this.idle = setTimeout(() => this.stop(), this.d.idleMs ?? 10 * 60_000)
+    this.idle = setTimeout(() => this.stop(), this.d.idleMs ?? 30 * 60_000)
   }
 
   async stop() {
@@ -362,38 +361,70 @@ export class Jev {
     return j.answers
   }
 
-  // Tipo de tarea, si continúa la conversación y (si se pide) su dificultad, en una sola petición. Las
-  // respuestas se guardan un rato: la vista previa mientras se escribe y el envío hacen la misma pregunta.
-  async classify(text: string, ctx: JevContext, timeoutMs = 4000) {
-    const state: Record<string, unknown> = { message: text.slice(0, 3000) }
+  // Respuestas guardadas un rato y peticiones en curso compartidas: la vista previa mientras se escribe y el
+  // envío hacen las mismas preguntas, así que al enviar suelen estar ya contestadas.
+  private answers(key: string, state: Record<string, unknown>, questions: Record<string, unknown>, timeoutMs: number): { cached: boolean; p: Promise<Answers> } {
+    const hit = this.answered.get(key)
+    if (hit) return { cached: true, p: Promise.resolve(hit) }
+    let p = this.inFlight.get(key)
+    if (!p) {
+      const t0 = Date.now()
+      p = this.ask(state, questions, timeoutMs)
+        .then((a) => {
+          if (this.answered.size > 128) this.answered.delete(this.answered.keys().next().value!)
+          this.answered.set(key, a)
+          this.d.log('jev.ask', { ms: Date.now() - t0, questions: Object.keys(questions) })
+          return a
+        })
+        .catch((e) => {
+          this.d.log('jev.ask.error', { ms: Date.now() - t0, questions: Object.keys(questions), error: (e as Error).message })
+          throw e
+        })
+        .finally(() => this.inFlight.delete(key))
+      this.inFlight.set(key, p)
+    }
+    return { cached: false, p }
+  }
+
+  // Dos peticiones, una tras otra (Jev las atiende de una en una): primero a quién va (tipo de tarea, si continúa,
+  // si se delega; ≈1 s) y luego la dificultad, que solo afina el modelo (≈1,7 s). Juntas tardaban 3,5-4,7 s, más
+  // de lo que espera el envío, y acababan decidiendo las reglas. Todo cabe en `budgetMs`: si la dificultad no
+  // llega a tiempo se devuelve sin ella y, al terminar, queda guardada para la próxima vez.
+  async classify(text: string, ctx: JevContext, timeoutMs = 4000, budgetMs = 3000) {
+    const message = text.slice(0, 3000)
+    const state: Record<string, unknown> = { message }
     if (ctx.previousAgent) {
       state.previous_agent = ctx.previousAgent
       if (ctx.previousRequest) state.previous_request = ctx.previousRequest.slice(0, 600)
     }
     const categories = ctx.categories && Object.keys(ctx.categories).length ? ctx.categories : JEV_CATEGORIES
     const levels = ctx.difficultyCriteria ?? JEV_DIFFICULTY
-    const checkDelegate = AGENT_REFERENCE.test(state.message as string)
-    const key = JSON.stringify([state, !!ctx.difficulty, categories, ctx.difficulty ? levels : null])
-    const hit = this.cache.get(key)
-    if (hit) return { ...hit, ms: 0 }
-    const questions: Record<string, unknown> = { category: { type: 'choice', instructions: CATEGORY_Q, criteria: categories } }
-    if (ctx.previousAgent) questions.followup = { type: 'noul', instructions: FOLLOWUP_Q }
-    if (checkDelegate) questions.delegate = { type: 'choice', instructions: DELEGATE_Q, criteria: DELEGATE_CRITERIA }
-    if (ctx.difficulty) questions.ultra = { type: 'noul', instructions: ULTRA_Q }
-    if (ctx.difficulty) questions.difficulty = { type: 'choice', instructions: DIFFICULTY_Q, criteria: levels }
+    const routeQ: Record<string, unknown> = { category: { type: 'choice', instructions: CATEGORY_Q, criteria: categories } }
+    if (ctx.previousAgent) routeQ.followup = { type: 'noul', instructions: FOLLOWUP_Q }
+    if (AGENT_REFERENCE.test(message)) routeQ.delegate = { type: 'choice', instructions: DELEGATE_Q, criteria: DELEGATE_CRITERIA }
     const t0 = Date.now()
-    let pending = this.inFlight.get(key)
-    if (!pending) {
-      pending = this.ask(state, questions, timeoutMs).finally(() => this.inFlight.delete(key))
-      this.inFlight.set(key, pending)
+    const route = this.answers(JSON.stringify(['route', state, categories]), state, routeQ, timeoutMs)
+    // la dificultad se juzga solo con el mensaje (sin la petición anterior): menos texto y más rápido
+    const diffKey = JSON.stringify(['difficulty', message, levels])
+    const askDiff = () => this.answers(diffKey, { message }, { ultra: { type: 'noul', instructions: ULTRA_Q }, difficulty: { type: 'choice', instructions: DIFFICULTY_Q, criteria: levels } }, timeoutMs)
+    const diffCached = ctx.difficulty ? this.answered.has(diffKey) : true
+    // la dificultad empieza al terminar la ruta (o si falla) para no retrasarla
+    const diff = ctx.difficulty ? route.p.then(askDiff, askDiff).then((x) => x.p) : undefined
+    diff?.catch(() => {})
+    const a = await route.p
+    let d: Answers | undefined
+    if (diff) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const left = Math.max(0, t0 + budgetMs - 50 - Date.now())
+      d = await Promise.race([diff.catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), left)))])
+      clearTimeout(timer)
     }
-    const a = await pending
-    const ms = Date.now() - t0
+    const ms = route.cached && diffCached ? 0 : Date.now() - t0
     const cat = a.category
     const confidence = cat?.confidence
     const category = cat?.choice && Object.hasOwn(categories, cat.choice) && (confidence ?? 0) >= MIN_CONFIDENCE ? (cat.choice as RouteCategory) : undefined
     const followP = a.followup?.noul
-    const dif = a.difficulty
+    const dif = d?.difficulty
     const out = {
       via: 'jev' as const,
       category,
@@ -402,19 +433,20 @@ export class Jev {
       followP,
       tier: dif?.choice && Object.hasOwn(levels, dif.choice) && (dif.confidence ?? 0) >= MIN_CONFIDENCE ? (dif.choice as ModelTier) : undefined,
       tierConfidence: dif?.confidence,
-      ultra: a.ultra?.noul,
+      ultra: d?.ultra?.noul,
       delegate: a.delegate?.choice === 'codex' || a.delegate?.choice === 'claude' || a.delegate?.choice === 'other' ? (a.delegate.choice as 'codex' | 'claude' | 'other') : undefined,
       delegateConfidence: a.delegate?.confidence,
       probabilities: (cat?.probabilities ?? {}) as Partial<Record<RouteCategory, number>>
     }
-    if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value!)
-    this.cache.set(key, out)
-    this.set({ lastMs: ms })
+    if (ms) {
+      this.set({ lastMs: ms })
+      this.d.log('jev.classify', { ms, category: out.category, confidence: out.confidence, difficulty: ctx.difficulty ? (d ? out.tier ?? 'unsure' : 'late') : undefined })
+    }
     return { ...out, ms }
   }
 
   async test(text: string, ctx: JevContext = {}): Promise<JevTest> {
-    const c = await this.classify(text, { ...ctx, difficulty: true }, 120_000)
+    const c = await this.classify(text, { ...ctx, difficulty: true }, 120_000, 120_000)
     return { ms: c.ms, category: c.category, confidence: c.confidence, probabilities: c.probabilities, followUp: c.followP, tier: c.tier, tierConfidence: c.tierConfidence }
   }
 }

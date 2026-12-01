@@ -472,7 +472,7 @@ api['engine:canSleep'] = () => service.runningCount() === 0
   && !store.listProjects().some(p => orchestrator.list(p.id).some(o => ACTIVE_STATUSES.includes(o.status)))
   && !updater.status().some(s => ['checking','updating'].includes(s.state))
   && !['checking','pulling','building','ready'].includes(appUpdater.status().state)
-  && !['starting','installing'].includes(jev.status().state)
+  && !['starting','installing','ready'].includes(jev.status().state)
 const previousOutput = store.kvGet<ReturnType<typeof gitApi.gitOutput>>('nativeGitOutput') ?? []
 api['git:output'] = () => [...previousOutput, ...gitApi.gitOutput()].slice(-200)
 const previousUpdates = store.kvGet<ReturnType<typeof updater.status>>('nativeCliUpdates') ?? []

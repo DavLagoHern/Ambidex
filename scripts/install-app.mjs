@@ -1,14 +1,25 @@
-// Instala Ambidex en /Applications, crea un acceso directo en el Escritorio y la abre.
+// Instala Ambidex en /Applications (o en ~/Applications si no hay permiso), crea un acceso directo en el Escritorio y la abre.
 // Si encuentra la instalación de cuando se llamaba «Code AI», la cierra y la manda a la Papelera.
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, lstatSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
+import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 const APP = { name: 'Ambidex', id: 'dev.ambidex.app' }
 const OLD = { name: 'Code AI', id: 'app.codeai.desktop' }
 const src = resolve(`src-tauri/target/release/bundle/macos/${APP.name}.app`)
-const dst = `/Applications/${APP.name}.app`
+// /Applications si se puede escribir en ella; si no (o si ya se instaló antes ahí), ~/Applications
+const userDst = join(homedir(), 'Applications', `${APP.name}.app`)
+const writable = (dir) => {
+  try {
+    accessSync(dir, constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+const dst = existsSync(userDst) || !writable('/Applications') ? userDst : `/Applications/${APP.name}.app`
+mkdirSync(dirname(dst), { recursive: true })
 const link = join(homedir(), 'Desktop', APP.name)
 
 if (!existsSync(src)) {
