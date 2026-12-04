@@ -439,8 +439,30 @@ function PRDialog({ cwd, branch, onClose }: { cwd: string; branch: string; onClo
 }
 
 // Un repositorio marcado, como en VS Code: su propio mensaje de commit, su botón y sus cambios debajo
-function PickedRepo({ path, current, picked, onUnpick }: { path: string; current: boolean; picked: boolean; onUnpick: () => void }) {
+// cada repo seleccionado se pliega por separado (como en VS Code); se recuerda en toda la app
+const PICK_FOLD_KEY = 'ambidex.pickedFolded'
+function PickedRepo({ path, current, picked, onUnpick, filesHeight, onFilesHeight }: { path: string; current: boolean; picked: boolean; onUnpick: () => void; filesHeight: number; onFilesHeight: (px?: number) => void }) {
   const ps = usePS()
+  const filesRef = useRef<HTMLDivElement>(null)
+  const [folded, setFolded] = useState<boolean>(() => {
+    try {
+      return !!JSON.parse(localStorage.getItem(PICK_FOLD_KEY) ?? '{}')[path]
+    } catch {
+      return false
+    }
+  })
+  const fold = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    setFolded((v) => {
+      try {
+        const all = JSON.parse(localStorage.getItem(PICK_FOLD_KEY) ?? '{}')
+        if (v) delete all[path]
+        else all[path] = true
+        localStorage.setItem(PICK_FOLD_KEY, JSON.stringify(all))
+      } catch {}
+      return !v
+    })
+  }
   const st = useStore((s) => s.repoStatus[path])
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -463,8 +485,13 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
   }
   const main = () => (action === 'pull' ? act('pull', () => api.git.pull(path), 'Pull completado') : action === 'push' ? act('push', () => api.git.push(path), 'Push completado') : commit())
   return (
-    <div className={`picked-repo ${current ? 'current' : ''}`}>
+    <div className={`picked-repo ${current ? 'current' : ''} ${clean ? 'clean' : ''}`}>
       <div className="picked-head" onClick={() => ps.setRepo(path)} title={path}>
+        {clean ? <span className="picked-fold" /> : (
+          <button className="picked-fold" title={folded ? 'Desplegar' : 'Plegar'} onClick={fold}>
+            {folded ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />}
+          </button>
+        )}
         <Icon.git size={12} />
         <span className="repo-name ellipsis">{basename(path)}</span>
         <span className="repo-branch ellipsis">
@@ -473,18 +500,19 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
         </span>
         {(st?.ahead ?? 0) > 0 && <span className="repo-badge unpushed">{st!.ahead}↑</span>}
         {(st?.behind ?? 0) > 0 && <span className="repo-badge behind">{st!.behind}↓</span>}
-        {clean && <span className="muted small">sin cambios</span>}
+        {clean ? <span className="picked-clean" title="Sin cambios"><Icon.check size={12} /></span> : folded && files.length > 0 && <span className="count hot">{files.length}</span>}
         {picked && (
           <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
             <Icon.minus size={12} />
           </button>
         )}
       </div>
-      {!clean && <div className="commit-box">
+      {!clean && !folded && <div className="commit-box">
         <textarea
           className="input"
           rows={1}
-          placeholder={`Mensaje (⌘↵ para commit en "${st?.branch ?? ''}")`}
+          placeholder={`Mensaje de commit · ⌘↵`}
+          title={`Commit en ${basename(path)} · ${st?.branch ?? ''}`}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && commit()}
@@ -496,6 +524,7 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
           </button>
         </div>
       </div>}
+      {!folded && files.length > 0 && <><div ref={filesRef} className="section-scroll list-scroll picked-files" style={{ maxHeight: filesHeight }}>
       {staged.map((f) => (
         <FileRow key={'ps' + f.path} f={f} cwd={path} staged onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
       ))}
@@ -512,6 +541,8 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
           }}
         />
       ))}
+      </div>
+      <Sash target={filesRef} onResize={onFilesHeight} onReset={() => onFilesHeight()} /></>}
     </div>
   )
 }
@@ -519,7 +550,7 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
 // Alto máximo de cada lista del panel (Repositorios, Seleccionados, Preparados, Pendientes). Es de la app, no del
 // proyecto. Una lista corta ocupa solo lo suyo (nunca deja hueco); una larga se queda en su alto y se desplaza dentro.
 const HEIGHTS_KEY = 'ambidex.gitHeights'
-const DEFAULT_HEIGHTS: Record<string, number> = { repos: 220, picked: 380, staged: 160, changes: 260, graph: 320 }
+const DEFAULT_HEIGHTS: Record<string, number> = { repos: 220, picked: 380, staged: 160, changes: 260, graph: 320, pickedFiles: 200 }
 const MIN_LIST = 52
 function useHeights() {
   const [heights, setHeights] = useState<Record<string, number>>(() => {
@@ -615,7 +646,6 @@ export function GitPanel() {
   const shownList = multi ? repos.filter((r) => picked.has(r) || r === repo) : []
   const [heights, setHeight] = useHeights()
   const reposRef = useRef<HTMLDivElement>(null)
-  const pickedRef = useRef<HTMLDivElement>(null)
   const stagedRef = useRef<HTMLDivElement>(null)
   const changesRef = useRef<HTMLDivElement>(null)
   const sash = (k: string, ref: React.RefObject<HTMLDivElement | null>, up?: boolean) => <Sash target={ref} up={up} onResize={(px) => setHeight(k, px)} onReset={() => setHeight(k, DEFAULT_HEIGHTS[k])} />
@@ -828,12 +858,13 @@ export function GitPanel() {
             </div>
             {!collapsed.picked && (
               <>
-                <div ref={pickedRef} className="section-scroll list-scroll" style={{ maxHeight: heights.picked }}>
+                {/* sin scroll común: cada repo enseña su cabecera siempre y desplaza solo sus ficheros */}
+                <div className="picked-list">
                   {shownList.map((r) => (
-                    <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)} />
+                    <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)}
+                      filesHeight={heights.pickedFiles} onFilesHeight={(px) => setHeight('pickedFiles', px ?? DEFAULT_HEIGHTS.pickedFiles)} />
                   ))}
                 </div>
-                {sash('picked', pickedRef)}
               </>
             )}
           </div>
@@ -900,7 +931,8 @@ export function GitPanel() {
                 ref={msgRef}
                 className="input"
                 rows={1}
-                placeholder={`Mensaje (⌘↵ para commit en "${git.branch}"${repos.length > 1 ? ` · ${basename(repo)}` : ''})`}
+                placeholder={`Mensaje de commit · ⌘↵`}
+                title={`Commit en ${basename(repo)} · ${git.branch}`}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 onKeyDown={(e) => {

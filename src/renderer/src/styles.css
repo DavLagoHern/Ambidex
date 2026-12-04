@@ -5309,8 +5309,11 @@ button.sb-item:hover {
 .repo-row.picked { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .git-body .section-header .repo-badge { margin-left: 6px; }
 .picked-head { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 10px; margin: 2px 4px 0; border-radius: 7px; background: var(--bg-surface); cursor: pointer; color: var(--text); }
-.picked-head .repo-branch { flex: 0 1 auto; color: var(--text-2); }
-.picked-head .repo-name { flex: 1; }
+.picked-head .repo-branch { flex: 0 10 auto; min-width: 0; color: var(--text-2); }
+/* el nombre es lo último que se recorta: antes ceden «sin cambios» y la rama */
+.picked-head .repo-name { flex: 1 1 auto; min-width: 40px; }
+.picked-clean { flex: none; display: inline-flex; color: var(--success, #4ade80); opacity: 0.7; }
+.picked-repo.clean .picked-head .repo-name { color: var(--text-2); }
 .picked-empty { padding: 4px 16px; }
 .picked-repo.current .picked-head { box-shadow: inset 2px 0 0 var(--accent); }
 .git-body .section-header .count.hot { background: var(--yellow); color: #1a1405; border-color: transparent; font-weight: 700; }
@@ -5328,5 +5331,10 @@ body.sash-dragging { cursor: row-resize; user-select: none; }
 .switch:disabled { opacity: 0.4; cursor: default; }
 
 /* Grafo pegado al fondo del panel: plegado es solo su cabecera; abierto tiene el alto que le des (y cede si no cabe) */
-.git-body > .section.graph { margin-top: auto; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
-.git-body > .section.graph > .graph-scroll { flex: 0 1 auto; min-height: 120px; }
+.git-body > .section.graph { margin-top: auto; display: flex; flex-direction: column; flex: none; }
+/* su alto es el que le das: si no cabe todo, el panel se desplaza en vez de aplastarlo */
+.git-body > .section.graph > .graph-scroll { flex: none; }
+/* Seleccionados: cada repo con su cabecera siempre visible, plegable, y sus ficheros con alto propio */
+.picked-fold { width: 16px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; padding: 0; color: var(--text-3); cursor: pointer; border-radius: 3px; }
+button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgba(255,255,255,0.06)); }
+.picked-repo > .picked-files { margin-top: 2px; }
