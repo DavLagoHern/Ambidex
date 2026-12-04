@@ -152,6 +152,16 @@ function rememberDock(t: DockNode) {
 }
 
 // La distribución es de la app, no del proyecto ni de la conexión: se guarda aparte y todos los proyectos la comparten
+// repos marcados con ⌘+clic en el panel Git (los guarda GitPanel)
+export function pickedRepos(workspace: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(`ambidex.repoPick:${workspace}`) ?? '[]')
+    return Array.isArray(v) ? v : []
+  } catch {
+    return []
+  }
+}
+
 const APP_LAYOUT = 'ambidex.layout'
 type AppLayout = { dock?: unknown; panels?: Partial<Panels>; folded?: DockPanel[]; layout?: 'chat' | 'code' }
 function appLayout(): AppLayout | null {
@@ -644,14 +654,37 @@ export class ProjectStore {
   refreshGit = async () => {
     const { repos, workspace } = this.state
     const list = repos.length ? repos : [workspace]
-    const statuses = await Promise.all(list.map((r) => api.git.status(r).catch(() => null)))
+    // con muchos repos (más de cien) no se lanzan todos a la vez: en tandas, primero el activo y los
+    // seleccionados; si uno falla se conserva lo último que se supo de él en vez de darlo por limpio
+    const first = new Set([this.state.repo, ...pickedRepos(this.state.workspace)].filter(Boolean) as string[])
+    const order = [...list.filter((r) => first.has(r)), ...list.filter((r) => !first.has(r))]
+    const prev = this.state.repoStatus
     const repoStatus: Record<string, GitStatus> = {}
-    list.forEach((r, i) => {
-      if (statuses[i]) repoStatus[r] = statuses[i]!
-    })
+    let next = 0
+    await Promise.all(
+      Array.from({ length: Math.min(8, order.length) }, async () => {
+        while (next < order.length) {
+          const r = order[next++]
+          const st = await api.git.status(r).catch(() => null)
+          if (st) repoStatus[r] = st
+          else if (prev[r]) repoStatus[r] = prev[r]
+        }
+      })
+    )
     const repo = this.state.repo ?? list[0]
     this.set((s) => ({ repoStatus, git: repoStatus[repo] ?? { isRepo: false, ahead: 0, behind: 0, files: [] }, gitTick: s.gitTick + 1 }))
     setChanges(this.id, Object.values(repoStatus).reduce((n, st) => n + st.files.length, 0))
+  }
+
+  // estado de un solo repo (lo pide el panel cuando aún no lo tiene, sin esperar a la vuelta completa)
+  refreshRepo = async (path: string) => {
+    const st = await api.git.status(path).catch(() => null)
+    if (!st) return
+    this.set((s) => ({
+      repoStatus: { ...s.repoStatus, [path]: st },
+      ...(path === (s.repo ?? s.repos[0]) ? { git: st } : {}),
+      gitTick: s.gitTick + 1
+    }))
   }
 
   onFsChanged(paths: string[]) {

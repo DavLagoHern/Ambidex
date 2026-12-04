@@ -5361,3 +5361,17 @@ button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgb
 /* en Seleccionados la cabecera fija ya dice dónde estás: solo se difumina el borde de abajo */
 .git-body .picked-list.fade-t:not(.fade-b) { -webkit-mask-image: none; mask-image: none; }
 .git-body .picked-list.fade-t.fade-b { -webkit-mask-image: linear-gradient(to top, transparent 0, #000 22px); mask-image: linear-gradient(to top, transparent 0, #000 22px); }
+
+/* Cambios con varios repos: filas al estilo VS Code (chevron, repo, rama, ↓↑, ✓ y acciones al pasar) */
+.picked-head { gap: 5px; }
+.picked-tail { flex: none; display: inline-flex; align-items: center; gap: 3px; margin-left: auto; }
+.picked-sync { display: inline-flex; align-items: center; gap: 1px; height: 18px; padding: 0 4px; border: 0; border-radius: 4px; background: none; color: var(--text-3); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.picked-sync:hover { background: var(--bg-hover, rgba(255,255,255,0.06)); color: var(--text); }
+.picked-sync.hot { color: var(--accent); }
+.picked-state { display: inline-flex; color: var(--text-3); }
+.picked-head .picked-act { display: none; width: 18px; height: 18px; }
+.picked-head:hover .picked-act { display: inline-flex; }
+.picked-head .repo-name { min-width: 60px; }
+.picked-head .repo-branch { flex: 0 100 auto; min-width: 0; }
+.picked-empty { padding: 3px 10px 3px 34px; font-size: 11px; color: var(--text-3); }
+.picked-repo.folded { padding-bottom: 0; }

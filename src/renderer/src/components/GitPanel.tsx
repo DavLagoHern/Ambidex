@@ -188,7 +188,7 @@ function Worktrees({ cwd }: { cwd: string }) {
   )
 }
 
-// repos marcados con Ctrl/⌘+clic: sus cambios se ven juntos en «Seleccionados»
+// repos marcados con Ctrl/⌘+clic: sus cambios se ven juntos en «Cambios», un bloque por repo
 const PickCtx = createContext<{ picked: Set<string>; pick: (path: string) => void }>({ picked: new Set(), pick: () => {} })
 
 function RepoRow({ path, active, hooks, label, depth = 0 }: { path: string; active: boolean; hooks: Parameters<typeof repoMenu>[2]; label?: string; depth?: number }) {
@@ -475,8 +475,25 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
     ps.refreshGit()
   }
   const action = st ? gitPrimaryAction(st, message, false) : 'commit'
-  // sin cambios ni commits por subir o bajar: solo su fila, sin caja de commit
-  const clean = !files.length && !(st?.ahead ?? 0) && !(st?.behind ?? 0)
+  // sin estado todavía (con muchos repos llega tarde): se pide para este y se muestra «cargando», nunca «limpio»
+  const loading = !st
+  useEffect(() => {
+    if (!st) ps.refreshRepo(path)
+  }, [path, !st])
+  const clean = !!st && !files.length && !st.ahead && !st.behind
+  const [syncing, setSyncing] = useState(false)
+  const sync = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    setSyncing(true)
+    await attempt(async () => {
+      await api.git.fetch(path)
+      const s = await api.git.status(path)
+      if (s.behind) await api.git.pull(path)
+      if (s.ahead || !s.upstream) await api.git.push(path)
+    }, 'Sincronizado')
+    setSyncing(false)
+    ps.refreshGit()
+  }
   const commit = async () => {
     if (!message.trim()) return toast('Escribe un mensaje de commit', 'error')
     if (!staged.length && unstaged.length) await api.git.stage(path, unstaged.map((f) => f.path))
@@ -484,29 +501,46 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
   }
   const main = () => (action === 'pull' ? act('pull', () => api.git.pull(path), 'Pull completado') : action === 'push' ? act('push', () => api.git.push(path), 'Push completado') : commit())
   return (
-    <div className={`picked-repo ${current ? 'current' : ''} ${clean ? 'clean' : ''}`}>
+    <div className={`picked-repo ${current ? 'current' : ''} ${clean ? 'clean' : ''} ${folded ? 'folded' : ''}`}>
       <div className="picked-head" onClick={() => ps.setRepo(path)} title={path}>
-        {clean ? <span className="picked-fold" /> : (
-          <button className="picked-fold" title={folded ? 'Desplegar' : 'Plegar'} onClick={fold}>
-            {folded ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />}
-          </button>
-        )}
-        <Icon.git size={12} />
+        <button className="picked-fold" title={folded ? 'Desplegar' : 'Plegar'} onClick={fold}>
+          {folded ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />}
+        </button>
         <span className="repo-name ellipsis">{basename(path)}</span>
         <span className="repo-branch ellipsis">
-          <Icon.branch size={11} /> {st?.branch ?? '—'}
+          <Icon.branch size={11} /> {loading ? '…' : (st.branch ?? '—')}
           {files.length > 0 && '*'}
         </span>
-        {(st?.ahead ?? 0) > 0 && <span className="repo-badge unpushed">{st!.ahead}↑</span>}
-        {(st?.behind ?? 0) > 0 && <span className="repo-badge behind">{st!.behind}↓</span>}
-        {clean ? <span className="picked-clean" title="Sin cambios"><Icon.check size={12} /></span> : folded && files.length > 0 && <span className="count hot">{files.length}</span>}
-        {picked && (
-          <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
-            <Icon.minus size={12} />
+        <span className="picked-tail">
+          {loading ? (
+            <span className="picked-state spin" title="Cargando estado…"><Icon.spinner size={12} /></span>
+          ) : (
+            <>
+              {files.length > 0 && <span className="count hot" title={`${files.length} fichero${files.length === 1 ? '' : 's'} con cambios`}>{files.length}</span>}
+              {st.upstream ? (
+                <button className={`picked-sync ${st.ahead || st.behind ? 'hot' : ''}`} title={`Sincronizar · ${st.behind} por bajar, ${st.ahead} por subir`} onClick={sync}>
+                  {syncing ? <span className="spin" style={{ display: 'inline-flex' }}><Icon.refresh size={11} /></span> : <>{st.behind}<Icon.down size={10} /> {st.ahead}<Icon.up size={10} /></>}
+                </button>
+              ) : (
+                <button className="picked-sync" title="Publicar rama" onClick={sync}>
+                  {syncing ? <span className="spin" style={{ display: 'inline-flex' }}><Icon.refresh size={11} /></span> : <Icon.up size={11} />}
+                </button>
+              )}
+              {clean && <span className="picked-clean" title="Sin cambios"><Icon.check size={12} /></span>}
+            </>
+          )}
+          <button className="icon-btn picked-act" title="Actualizar estado" onClick={(e) => (e.stopPropagation(), ps.refreshRepo(path))}>
+            <Icon.refresh size={12} />
           </button>
-        )}
+          {picked && (
+            <button className="icon-btn picked-act" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
+              <Icon.minus size={12} />
+            </button>
+          )}
+        </span>
       </div>
-      {!clean && !folded && <div className="commit-box">
+      {!folded && clean && <div className="picked-empty">{st.upstream ? 'Sin cambios · rama al día' : 'Sin cambios · rama sin publicar'}</div>}
+      {!clean && !loading && !folded && <div className="commit-box">
         <textarea
           className="input"
           rows={1}
@@ -868,7 +902,7 @@ export function GitPanel() {
         {multi && (
           <div className="section sec-picked">
             <div className="section-header" onClick={() => toggle('picked')}>
-              {collapsed.picked ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.fileEdit size={12} className="section-icon" /> Seleccionados
+              {collapsed.picked ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.fileEdit size={12} className="section-icon" /> Cambios
               <span className="count">{shownList.length}</span>
             </div>
             {!collapsed.picked && (
