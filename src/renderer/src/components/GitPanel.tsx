@@ -188,7 +188,7 @@ function Worktrees({ cwd }: { cwd: string }) {
   )
 }
 
-function RepoRow({ path, active, hooks }: { path: string; active: boolean; hooks: Parameters<typeof repoMenu>[2] }) {
+function RepoRow({ path, active, hooks, label, depth = 0 }: { path: string; active: boolean; hooks: Parameters<typeof repoMenu>[2]; label?: string; depth?: number }) {
   const ps = usePS()
   const st = useStore((s) => s.repoStatus[path])
   const workspace = useStore((s) => s.workspace)
@@ -197,7 +197,7 @@ function RepoRow({ path, active, hooks }: { path: string; active: boolean; hooks
   const [menu, setMenu] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const dirty = (st?.files.length ?? 0) > 0
-  const name = path === workspace ? basename(path) : relPath(workspace, path)
+  const name = label ?? (path === workspace ? basename(path) : relPath(workspace, path))
 
   const sync = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -213,7 +213,7 @@ function RepoRow({ path, active, hooks }: { path: string; active: boolean; hooks
   }
 
   return (
-    <div className={`repo-row ${active ? 'active' : ''}`} onClick={() => ps.setRepo(path)} title={path}>
+    <div className={`repo-row ${active ? 'active' : ''}`} style={depth ? { paddingLeft: 12 + depth * 14 } : undefined} onClick={() => ps.setRepo(path)} title={path}>
       <Icon.git size={13} />
       <span className="repo-name ellipsis">{name}</span>
       <span className="repo-branch ellipsis">
@@ -244,6 +244,100 @@ function RepoRow({ path, active, hooks }: { path: string; active: boolean; hooks
       </span>
     </div>
   )
+}
+
+// Repositorios agrupados por carpeta, como el explorador de ficheros: las carpetas con más repositorios dentro
+// salen plegadas (solo se ven al abrirlas) y se recuerda lo abierto en cada proyecto.
+interface RepoNode {
+  name: string
+  path: string
+  dirs: Map<string, RepoNode>
+  repos: string[]
+  count: number
+}
+
+function buildRepoTree(root: string, repos: string[]): RepoNode {
+  const top: RepoNode = { name: '', path: root, dirs: new Map(), repos: [], count: repos.length }
+  for (const r of repos) {
+    const parts = r === root ? [] : relPath(root, r).split('/').slice(0, -1)
+    let node = top
+    let acc = root
+    for (const part of parts) {
+      acc += '/' + part
+      let next = node.dirs.get(part)
+      if (!next) node.dirs.set(part, (next = { name: part, path: acc, dirs: new Map(), repos: [], count: 0 }))
+      next.count++
+      node = next
+    }
+    node.repos.push(r)
+  }
+  return top
+}
+
+const treeKey = (root: string) => `ambidex.repoTree:${root}`
+const loadOpen = (root: string): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(treeKey(root)) ?? '[]'))
+  } catch {
+    return new Set()
+  }
+}
+
+function RepoGroup({ node, depth, open, toggle, active, hooks, workspace }: { node: RepoNode; depth: number; open: Set<string>; toggle: (path: string) => void; active: string; hooks: Parameters<typeof repoMenu>[2]; workspace: string }) {
+  const statuses = useStore((s) => s.repoStatus)
+  const dirs = [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const repos = [...node.repos].sort((a, b) => basename(a).localeCompare(basename(b)))
+  return (
+    <>
+      {dirs.map((d) => {
+        const isOpen = open.has(d.path)
+        const dirty = [...Object.entries(statuses)].some(([p, st]) => p.startsWith(d.path + '/') && (st?.files.length ?? 0) > 0)
+        return (
+          <div key={d.path}>
+            <div className="repo-group" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggle(d.path)} title={d.path}>
+              {isOpen ? <Icon.chevronDown size={12} /> : <Icon.chevronRight size={12} />}
+              {isOpen ? <Icon.folderOpen size={13} /> : <Icon.folder size={13} />}
+              <span className="repo-name ellipsis">{d.name}</span>
+              {dirty && <span className="tiny muted">*</span>}
+              <span className="count">{d.count}</span>
+            </div>
+            {isOpen && <RepoGroup node={d} depth={depth + 1} open={open} toggle={toggle} active={active} hooks={hooks} workspace={workspace} />}
+          </div>
+        )
+      })}
+      {repos.map((r) => (
+        <RepoRow key={r} path={r} active={r === active} hooks={hooks} label={basename(r)} depth={depth} />
+      ))}
+    </>
+  )
+}
+
+function RepoTree({ repos, active, hooks }: { repos: string[]; active: string; hooks: Parameters<typeof repoMenu>[2] }) {
+  const workspace = useStore((s) => s.workspace)
+  const [open, setOpen] = useState(() => loadOpen(workspace))
+  useEffect(() => setOpen(loadOpen(workspace)), [workspace])
+  // al elegir un repositorio (aquí o desde otro sitio) se abren sus carpetas para que se vea
+  useEffect(() => {
+    if (!active || !active.startsWith(workspace + '/')) return
+    const parts = relPath(workspace, active).split('/').slice(0, -1)
+    const need: string[] = []
+    let acc = workspace
+    for (const p of parts) need.push((acc += '/' + p))
+    setOpen((cur) => (need.every((n) => cur.has(n)) ? cur : new Set([...cur, ...need])))
+  }, [active, workspace])
+  const toggle = (path: string) =>
+    setOpen((cur) => {
+      const next = new Set(cur)
+      next.has(path) ? next.delete(path) : next.add(path)
+      try {
+        localStorage.setItem(treeKey(workspace), JSON.stringify([...next]))
+      } catch {
+        /* sin almacenamiento */
+      }
+      return next
+    })
+  const tree = buildRepoTree(workspace, repos)
+  return <RepoGroup node={tree} depth={0} open={open} toggle={toggle} active={active} hooks={hooks} workspace={workspace} />
 }
 
 // Crear un pull request con GitHub CLI
@@ -502,7 +596,7 @@ export function GitPanel() {
           </div>
           {!collapsed.repos && (
             <>
-              {repos.length > 0 && <div className="section-scroll repos-scroll">{repos.map((r) => <RepoRow key={r} path={r} active={r === repo} hooks={hooks} />)}</div>}
+              {repos.length > 0 && <div className="section-scroll repos-scroll"><RepoTree repos={repos} active={repo} hooks={hooks} /></div>}
               {repos.length === 0 && (
                 <div className="empty small">
                   <p>No se han encontrado repositorios Git en esta carpeta.</p>

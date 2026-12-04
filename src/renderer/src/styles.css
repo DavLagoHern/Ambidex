@@ -5297,3 +5297,8 @@ button.sb-item:hover {
 .viewer-note { padding: 8px; color: var(--text-3); }
 .editor-toolbar { display: flex; justify-content: flex-end; padding: 4px 8px; border-bottom: 1px solid var(--border); }
 .md-preview { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px; line-height: 1.6; user-select: text; }
+
+.repo-group { display: flex; align-items: center; gap: 6px; height: 28px; padding-right: 10px; margin: 0 4px; border-radius: 7px; cursor: pointer; color: var(--text-2); user-select: none; }
+.repo-group:hover { background: var(--bg-hover); }
+.repo-group .repo-name { font-weight: 500; }
+.repo-group .count { margin-left: auto; }
