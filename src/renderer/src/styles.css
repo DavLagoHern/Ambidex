@@ -5379,3 +5379,10 @@ button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgb
 /* con varios repos, Cambios crece hasta llenar el panel (sin hueco vacío debajo) */
 .git-body > .section.sec-picked { flex: 1 1 0; min-height: 90px; }
 .git-body > .section.sec-picked > .picked-list { flex: 1 1 auto; min-height: 0; }
+
+/* Preparados / Pendientes dentro de cada repo de Cambios (igual que con un solo repo) */
+.picked-group-head { display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px 0 22px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); cursor: pointer; user-select: none; }
+.picked-group-head:hover { color: var(--text-2); }
+.picked-group-head .row-actions { margin-left: auto; }
+.picked-group-head:hover .row-actions { display: inline-flex; }
+.picked-group .file-row { padding-left: 30px; }

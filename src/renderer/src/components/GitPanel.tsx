@@ -463,6 +463,24 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
     })
   }
   const st = useStore((s) => s.repoStatus[path])
+  // Preparados / Pendientes de este repo, plegables como en la vista de un solo repo (se recuerda por repo)
+  const [groups, setGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(PICK_FOLD_KEY) ?? '{}')[path + '#groups'] ?? {}
+    } catch {
+      return {}
+    }
+  })
+  const toggleGroup = (k: string) =>
+    setGroups((g) => {
+      const next = { ...g, [k]: !g[k] }
+      try {
+        const all = JSON.parse(localStorage.getItem(PICK_FOLD_KEY) ?? '{}')
+        all[path + '#groups'] = next
+        localStorage.setItem(PICK_FOLD_KEY, JSON.stringify(all))
+      } catch {}
+      return next
+    })
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const files = st?.files ?? []
@@ -557,24 +575,62 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
           </button>
         </div>
       </div>}
-      {!folded && files.length > 0 && <><div className="picked-files">
-      {staged.map((f) => (
-        <FileRow key={'ps' + f.path} f={f} cwd={path} staged onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
-      ))}
-      {unstaged.map((f) => (
-        <FileRow
-          key={'pu' + f.path}
-          f={f}
-          cwd={path}
-          staged={false}
-          onOpen={() => (f.untracked ? ps.openFile(`${path}/${f.path}`) : ps.openDiff(path, f.path, 'unstaged'))}
-          onStage={() => act('stage', () => api.git.stage(path, [f.path]))}
-          onDiscard={async () => {
-            if (await confirmAsync(`¿Descartar los cambios en ${f.path}?`, 'No se puede deshacer.', true)) act('discard', () => api.git.discard(path, [{ path: f.path, untracked: f.untracked }]))
-          }}
-        />
-      ))}
-      </div></>}
+      {!folded && !loading && !clean && (
+        <div className="picked-files">
+          {staged.length > 0 && (
+            <div className={`picked-group ${groups.staged ? 'folded' : ''}`}>
+              <div className="picked-group-head" onClick={() => toggleGroup('staged')}>
+                {groups.staged ? <Icon.chevronRight size={11} /> : <Icon.chevronDown size={11} />} Preparados
+                <span className="count">{staged.length}</span>
+                <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+                  <button className="icon-btn" title="Quitar todo del stage" onClick={() => act('unstage', () => api.git.unstage(path, staged.map((f) => f.path)))}>
+                    <Icon.minus size={12} />
+                  </button>
+                </span>
+              </div>
+              {!groups.staged && staged.map((f) => (
+                <FileRow key={'ps' + f.path} f={f} cwd={path} staged onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
+              ))}
+            </div>
+          )}
+          <div className={`picked-group ${groups.changes || !unstaged.length ? 'folded' : ''}`}>
+            <div className="picked-group-head" onClick={() => toggleGroup('changes')}>
+              {groups.changes || !unstaged.length ? <Icon.chevronRight size={11} /> : <Icon.chevronDown size={11} />} Pendientes
+              <span className="count">{unstaged.length}</span>
+              {unstaged.length > 0 && (
+                <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    className="icon-btn"
+                    title="Descartar todo"
+                    onClick={async () => {
+                      if (await confirmAsync(`¿Descartar los cambios de ${unstaged.length} ficheros en ${basename(path)}?`, 'Incluye ficheros nuevos sin seguimiento. No se puede deshacer.', true))
+                        act('discard', () => api.git.discard(path, unstaged.map((f) => ({ path: f.path, untracked: f.untracked }))))
+                    }}
+                  >
+                    <Icon.undo size={12} />
+                  </button>
+                  <button className="icon-btn" title="Preparar todo" onClick={() => act('stage', () => api.git.stage(path, unstaged.map((f) => f.path)))}>
+                    <Icon.plus size={12} />
+                  </button>
+                </span>
+              )}
+            </div>
+            {!groups.changes && unstaged.map((f) => (
+              <FileRow
+                key={'pu' + f.path}
+                f={f}
+                cwd={path}
+                staged={false}
+                onOpen={() => (f.untracked ? ps.openFile(`${path}/${f.path}`) : ps.openDiff(path, f.path, 'unstaged'))}
+                onStage={() => act('stage', () => api.git.stage(path, [f.path]))}
+                onDiscard={async () => {
+                  if (await confirmAsync(`¿Descartar los cambios en ${f.path}?`, 'No se puede deshacer.', true)) act('discard', () => api.git.discard(path, [{ path: f.path, untracked: f.untracked }]))
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
