@@ -5205,9 +5205,6 @@ button.sb-item:hover {
 }
 /* Repositorios: sección propia con su scroll; el borde inferior de cada lista se arrastra para cambiar su alto */
 .git-body > .section.sec-repos { flex: 0 0 auto; }
-.git-body .repos-scroll { max-height: 70vh; overflow-y: auto; overflow-x: hidden; }
-.git-body .repos-scroll,
-.git-body > .section.fill > .section-scroll:not(.flush) { resize: vertical; }
 
 .git-body > .section.sec-commit { margin-bottom: 0; }
 .git-body > .section.sec-commit + .branch-bar { margin-top: 2px; }
@@ -5311,16 +5308,21 @@ button.sb-item:hover {
 .repo-row.pending { color: var(--text); box-shadow: inset 2px 0 0 var(--yellow); }
 .repo-row.picked { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .git-body .section-header .repo-badge { margin-left: 6px; }
-.git-body > .section.sec-picked { flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; }
-.git-body .picked-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .picked-head { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 10px; margin: 2px 4px 0; border-radius: 7px; background: var(--bg-surface); cursor: pointer; color: var(--text); }
 .picked-head .repo-branch { flex: 0 1 auto; color: var(--text-2); }
 .picked-head .repo-name { flex: 1; }
 .picked-empty { padding: 4px 16px; }
 .picked-repo.current .picked-head { box-shadow: inset 2px 0 0 var(--accent); }
-.git-body > .section.sec-pending-sum { flex: 0 0 auto; }
 .git-body .section-header .count.hot { background: var(--yellow); color: #1a1405; border-color: transparent; font-weight: 700; }
 
-/* Pendientes va justo bajo Repositorios, no al fondo */
-.git-body > .section.sec-repos { order: -3; }
-.git-body > .section.sec-changes { order: -2; }
+/* Listas del panel Git con alto propio: solo ocupan lo que tienen y, si son largas, se desplazan dentro.
+   El tirador de debajo cambia ese alto. Nada se estira para rellenar salvo el Grafo, que va al final. */
+.git-body .list-scroll { overflow-y: auto; overflow-x: hidden; }
+.list-sash { height: 6px; margin: 0 6px; cursor: row-resize; position: relative; flex: none; }
+.list-sash::after { content: ''; position: absolute; left: 40%; right: 40%; top: 2px; height: 2px; border-radius: 1px; background: var(--border-strong); opacity: 0.6; }
+.list-sash:hover::after, body.sash-dragging .list-sash::after { background: var(--accent); opacity: 1; left: 0; right: 0; }
+body.sash-dragging { cursor: row-resize; user-select: none; }
+.git-body > .section.sec-staged, .git-body > .section.sec-changes, .git-body > .section.sec-picked, .git-body > .section.sec-repos { flex: none; }
+.git-body > .section.sec-changes { margin-top: 0; }
+
+.switch:disabled { opacity: 0.4; cursor: default; }

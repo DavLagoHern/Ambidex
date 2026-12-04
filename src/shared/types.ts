@@ -231,6 +231,9 @@ export interface ModelPolicy {
   auto: boolean
   // y el razonamiento: medio por defecto, alto o bajo solo si Jev lo ve claro (sin el campo: activado)
   autoEffort?: boolean
+  // el modelo ligero (Sonnet, Terra) solo cuando ya se ha usado más del 95 % de la cuota semanal; si no, siempre el
+  // de las difíciles (sin el campo: activado)
+  lightOnlyNearLimit?: boolean
   claude: AgentModelPolicy
   codex: AgentModelPolicy
 }
@@ -238,6 +241,7 @@ export interface ModelPolicy {
 export const DEFAULT_MODEL_POLICY: ModelPolicy = {
   auto: true,
   autoEffort: true,
+  lightOnlyNearLimit: true,
   claude: { allowed: ['claude-opus-5-5', 'claude-sonnet-5-5'], hard: 'claude-opus-5-5', easy: 'claude-sonnet-5-5' },
   codex: { allowed: ['gpt-6.1-sol', 'gpt-6.1-terra'], hard: 'gpt-6.1-sol', easy: 'gpt-6.1-terra' }
 }

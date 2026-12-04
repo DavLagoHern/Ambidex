@@ -183,8 +183,8 @@ function CategoriesSection({ settings, set }: { settings: S; set: (p: Partial<S>
   )
 }
 
-function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return <button role="switch" aria-checked={checked} className={`switch ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)} />
+function Switch({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return <button role="switch" aria-checked={checked} disabled={disabled} className={`switch ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)} />
 }
 
 const MB = (n: number) => `${Math.round(n / 1048576)} MB`
@@ -572,6 +572,12 @@ function ModelsSection({ settings, info }: { settings: S; info: (a: AgentId) => 
       </p>
       <Row label="Elegir el modelo según la dificultad" hint={`${who} Con más del 80 % semanal disponible se usa el modelo de las difíciles; con menos margen decide la dificultad. Sin una estimación segura se usa el ligero. Si fijas un modelo en el selector de una conversación, manda el tuyo.`}>
         <Switch checked={policy.auto} onChange={(v) => save({ auto: v })} />
+      </Row>
+      <Row
+        label="Modelo ligero solo cerca del límite semanal"
+        hint="Activado: se usa siempre el modelo de las difíciles (Opus, Sol) y solo se pasa al ligero (Sonnet, Terra) cuando ya llevas más del 95 % de la cuota semanal de ese agente. Desactivado: decide la dificultad de cada mensaje."
+      >
+        <Switch checked={policy.lightOnlyNearLimit !== false} disabled={!policy.auto} onChange={(v) => save({ lightOnlyNearLimit: v })} />
       </Row>
       <Row
         label="Razonamiento automático"

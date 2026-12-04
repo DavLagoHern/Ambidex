@@ -454,6 +454,8 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
     ps.refreshGit()
   }
   const action = st ? gitPrimaryAction(st, message, false) : 'commit'
+  // sin cambios ni commits por subir o bajar: solo su fila, sin caja de commit
+  const clean = !files.length && !(st?.ahead ?? 0) && !(st?.behind ?? 0)
   const commit = async () => {
     if (!message.trim()) return toast('Escribe un mensaje de commit', 'error')
     if (!staged.length && unstaged.length) await api.git.stage(path, unstaged.map((f) => f.path))
@@ -471,13 +473,14 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
         </span>
         {(st?.ahead ?? 0) > 0 && <span className="repo-badge unpushed">{st!.ahead}↑</span>}
         {(st?.behind ?? 0) > 0 && <span className="repo-badge behind">{st!.behind}↓</span>}
+        {clean && <span className="muted small">sin cambios</span>}
         {picked && (
           <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
             <Icon.minus size={12} />
           </button>
         )}
       </div>
-      <div className="commit-box">
+      {!clean && <div className="commit-box">
         <textarea
           className="input"
           rows={1}
@@ -492,7 +495,7 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
             {action === 'pull' ? `Pull · ${st?.behind}` : action === 'push' ? `Push · ${st?.ahead}` : busy === 'commit' ? 'Commit…' : staged.length ? 'Commit' : 'Commit todo'}
           </button>
         </div>
-      </div>
+      </div>}
       {staged.map((f) => (
         <FileRow key={'ps' + f.path} f={f} cwd={path} staged onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
       ))}
@@ -513,8 +516,52 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
   )
 }
 
-// cabecera (30px + 1px de borde) y hasta 3 filas de 26px: la sección encoge hasta ahí y el resto se desplaza dentro
-const sectionMin = (rows: number): number => 31 + Math.min(rows, 3) * 26
+// Alto máximo de cada lista del panel (Repositorios, Seleccionados, Preparados, Pendientes). Es de la app, no del
+// proyecto. Una lista corta ocupa solo lo suyo (nunca deja hueco); una larga se queda en su alto y se desplaza dentro.
+const HEIGHTS_KEY = 'ambidex.gitHeights'
+const DEFAULT_HEIGHTS: Record<string, number> = { repos: 220, picked: 380, staged: 160, changes: 260 }
+const MIN_LIST = 52
+function useHeights() {
+  const [heights, setHeights] = useState<Record<string, number>>(() => {
+    try {
+      return { ...DEFAULT_HEIGHTS, ...JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? '{}') }
+    } catch {
+      return { ...DEFAULT_HEIGHTS }
+    }
+  })
+  const setHeight = (k: string, px: number) =>
+    setHeights((cur) => {
+      const next = { ...cur, [k]: px }
+      try {
+        localStorage.setItem(HEIGHTS_KEY, JSON.stringify(next))
+      } catch {
+        /* sin almacenamiento: dura lo que la sesión */
+      }
+      return next
+    })
+  return [heights, setHeight] as const
+}
+
+// Tirador bajo una lista: arrastrar cambia su alto; doble clic lo devuelve al de siempre
+function Sash({ target, onResize, onReset }: { target: React.RefObject<HTMLDivElement | null>; onResize: (px: number) => void; onReset: () => void }) {
+  const down = (e: React.PointerEvent) => {
+    const el = target.current
+    if (!el || e.button !== 0) return
+    e.preventDefault()
+    const y0 = e.clientY
+    const h0 = el.getBoundingClientRect().height
+    const move = (ev: PointerEvent) => onResize(Math.max(MIN_LIST, Math.round(h0 + ev.clientY - y0)))
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      document.body.classList.remove('sash-dragging')
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    document.body.classList.add('sash-dragging')
+  }
+  return <div className="list-sash" onPointerDown={down} onDoubleClick={onReset} title="Arrastra para cambiar el alto · doble clic para restablecerlo" />
+}
 
 export function GitPanel() {
   const ps = usePS()
@@ -565,6 +612,12 @@ export function GitPanel() {
   // con una selección hecha, el repositorio activo se trabaja dentro de la misma lista (no en un bloque aparte)
   const multi = pickedList.length > 0
   const shownList = multi ? repos.filter((r) => picked.has(r) || r === repo) : []
+  const [heights, setHeight] = useHeights()
+  const reposRef = useRef<HTMLDivElement>(null)
+  const pickedRef = useRef<HTMLDivElement>(null)
+  const stagedRef = useRef<HTMLDivElement>(null)
+  const changesRef = useRef<HTMLDivElement>(null)
+  const sash = (k: string, ref: React.RefObject<HTMLDivElement | null>) => <Sash target={ref} onResize={(px) => setHeight(k, px)} onReset={() => setHeight(k, DEFAULT_HEIGHTS[k])} />
   const msgRef = useRef<HTMLTextAreaElement>(null)
   const messageRef = useRef(message)
   messageRef.current = message
@@ -590,11 +643,6 @@ export function GitPanel() {
   const staged = git?.files.filter((f) => f.staged) ?? []
   const unstaged = git?.files.filter((f) => f.unstaged && !f.conflicted) ?? []
   const conflicts = git?.files.filter((f) => f.conflicted) ?? []
-  // Plegar no mueve nada de sitio: solo los plegados que quedan al final (sin ninguno abierto debajo) bajan al
-  // fondo; el hueco libre va justo después de la última sección abierta
-  const openStaged = staged.length > 0 && !collapsed.staged
-  const openChanges = unstaged.length > 0 && !collapsed.changes
-  const spacerAt: 'top' | 'staged' | 'changes' | 'graph' = !collapsed.graph ? 'graph' : openChanges ? 'changes' : openStaged ? 'staged' : 'top'
   const primaryAction = git ? gitPrimaryAction(git, message, amend) : 'commit'
   const [prOpen, setPrOpen] = useState(false)
 
@@ -745,7 +793,16 @@ export function GitPanel() {
           </div>
           {!collapsed.repos && (
             <>
-              {repos.length > 0 && <div className="section-scroll repos-scroll"><PickCtx.Provider value={{ picked, pick }}><RepoTree repos={repos} active={repo} hooks={hooks} /></PickCtx.Provider></div>}
+              {repos.length > 0 && (
+                <>
+                  <div ref={reposRef} className="section-scroll list-scroll" style={{ maxHeight: heights.repos }}>
+                    <PickCtx.Provider value={{ picked, pick }}>
+                      <RepoTree repos={repos} active={repo} hooks={hooks} />
+                    </PickCtx.Provider>
+                  </div>
+                  {sash('repos', reposRef)}
+                </>
+              )}
               {repos.length === 0 && (
                 <div className="empty small">
                   <p>No se han encontrado repositorios Git en esta carpeta.</p>
@@ -768,11 +825,14 @@ export function GitPanel() {
               <span className="count">{shownList.length}</span>
             </div>
             {!collapsed.picked && (
-              <div className="section-scroll picked-scroll">
-                {shownList.map((r) => (
-                  <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)} />
-                ))}
-              </div>
+              <>
+                <div ref={pickedRef} className="section-scroll list-scroll" style={{ maxHeight: heights.picked }}>
+                  {shownList.map((r) => (
+                    <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)} />
+                  ))}
+                </div>
+                {sash('picked', pickedRef)}
+              </>
             )}
           </div>
         )}
@@ -902,9 +962,8 @@ export function GitPanel() {
               </div>
             )}
 
-            {spacerAt === 'top' && <div className="git-spacer" />}
             {!multi && staged.length > 0 && (
-              <div className={`section fill sec-staged ${collapsed.staged ? 'folded' : ''}`} style={collapsed.staged ? undefined : { minHeight: sectionMin(staged.length) }}>
+              <div className={`section sec-staged ${collapsed.staged ? 'folded' : ''}`}>
                 <div className="section-header" onClick={() => toggle('staged')}>
                   {collapsed.staged ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.check size={12} className="section-icon" /> Preparados
                   <span className="count">{staged.length}</span>
@@ -914,7 +973,7 @@ export function GitPanel() {
                     </button>
                   </span>
                 </div>
-                {!collapsed.staged && <div className="section-scroll" style={{ minHeight: Math.min(staged.length, 3) * 26 }}>{
+                {!collapsed.staged && <><div ref={stagedRef} className="section-scroll list-scroll" style={{ maxHeight: heights.staged }}>{
                   staged.map((f) => (
                     <FileRow
                       key={'s' + f.path}
@@ -925,11 +984,10 @@ export function GitPanel() {
                       onOpen={() => ps.openDiff(repo, f.path, 'staged')}
                       onUnstage={() => run('unstage', () => api.git.unstage(repo, [f.path]))}
                     />
-                  ))}</div>}
+                  ))}</div>{sash('staged', stagedRef)}</>}
               </div>
             )}
-            {spacerAt === 'staged' && <div className="git-spacer" />}
-            {!multi && <div className={`section fill sec-changes ${collapsed.changes || !unstaged.length ? 'folded' : ''}`} style={collapsed.changes || !unstaged.length ? undefined : { minHeight: sectionMin(unstaged.length) }}>
+            {!multi && <div className={`section sec-changes ${collapsed.changes || !unstaged.length ? 'folded' : ''}`}>
               <div className="section-header" onClick={() => toggle('changes')}>
                 {collapsed.changes || !unstaged.length ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.fileEdit size={12} className="section-icon" /> Pendientes
                 <span className="count">{unstaged.length}</span>
@@ -951,7 +1009,7 @@ export function GitPanel() {
                   </span>
                 )}
               </div>
-              {!collapsed.changes && unstaged.length > 0 && <div className="section-scroll" style={{ minHeight: Math.min(unstaged.length, 3) * 26 }}>
+              {!collapsed.changes && unstaged.length > 0 && <><div ref={changesRef} className="section-scroll list-scroll" style={{ maxHeight: heights.changes }}>
                 {unstaged.map((f) => (
                   <FileRow
                     key={'u' + f.path}
@@ -966,10 +1024,9 @@ export function GitPanel() {
                     }}
                   />
                 ))}
-              </div>}
+              </div>{sash('changes', changesRef)}</>}
             </div>}
 
-            {spacerAt === 'changes' && <div className="git-spacer" />}
             <div className={`section fill graph ${collapsed.graph ? 'folded' : ''}`}>
               <div className="section-header" onClick={() => toggle('graph')}>
                 {collapsed.graph ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.history size={12} className="section-icon" /> Grafo

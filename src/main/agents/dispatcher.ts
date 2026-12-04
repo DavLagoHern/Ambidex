@@ -2,7 +2,7 @@ import type { PushChannel, PushContract } from '@shared/ipc'
 import type { AgentId, AgentModel, ChatItem, ModelTier, QueuedMessage, RouteDecision, SessionMeta, Settings, ThreadMeta } from '@shared/types'
 import { AGENT_NAMES, DEFAULT_MODEL_POLICY, DEFAULT_ROUTE_PREFS } from '@shared/types'
 import { titleFromPrompt } from '@shared/chat'
-import { AGENT_REFERENCE, CONTINUATION_CONFIRMATION, aiRoutePrompt, Classification, clearTaskCategory, decideRoute, difficultyCriteria, EFFORT_CONFIDENCE, EFFORT_NAMES, explicitDelegation, analyzeRoutePrompt, pickEffort, pickModel, weeklyHeadroom, requestsComputerControl, requestsImageGeneration, RouteContext, routeCategories, TIER_LABELS } from '@shared/router'
+import { AGENT_REFERENCE, CONTINUATION_CONFIRMATION, aiRoutePrompt, Classification, clearTaskCategory, decideRoute, difficultyCriteria, EFFORT_CONFIDENCE, EFFORT_NAMES, explicitDelegation, analyzeRoutePrompt, pickEffort, pickModel, weeklyHeadroom, LIGHT_MODEL_USAGE, requestsComputerControl, requestsImageGeneration, RouteContext, routeCategories, TIER_LABELS } from '@shared/router'
 import type { Store } from '../db/store'
 import type { SessionService } from './service'
 import { logger } from '../logger'
@@ -252,16 +252,31 @@ export class Dispatcher {
     if (this.policy().auto) {
       const pinned = session?.model || pins?.models?.[d.agent]
       const remaining = weeklyHeadroom(this.d.store.getLimits()[d.agent])
-      const abundant = remaining !== undefined && remaining > 80
-      const pick = pinned ? undefined : pickModel(d.agent, abundant ? 'hard' : cls?.tier, this.policy(), models?.length ? models.map((m) => m.id) : undefined, abundant ? 1 : cls?.tierConfidence)
+      const catalog = models?.length ? models.map((m) => m.id) : undefined
       if (pinned) out = { ...out, model: pinned, reason: `${out.reason} · ${label(pinned)} (fijado en la conversación)` }
-      else if (pick)
-        out = {
-          ...out,
-          model: pick.model,
-          tier: pick.tier,
-          reason: `${out.reason} · ${label(pick.model)} (${abundant ? `cuota semanal disponible ${Math.round(remaining!)} %` : pick.guessed ? (cls?.tier ? `tarea ${TIER_LABELS[cls.tier]}${pct(cls.tierConfidence)}, poco segura` : 'dificultad sin estimar') : `tarea ${TIER_LABELS[pick.tier]}${pct(cls?.tierConfidence)}`})`
-        }
+      else if (this.policy().lightOnlyNearLimit !== false) {
+        // el ligero solo pasado el 95 % semanal; sin dato de uso, el de las difíciles
+        const used = remaining === undefined ? undefined : 100 - remaining
+        const near = used !== undefined && used > LIGHT_MODEL_USAGE
+        const pick = pickModel(d.agent, near ? 'easy' : 'hard', this.policy(), catalog, 1)
+        if (pick)
+          out = {
+            ...out,
+            model: pick.model,
+            tier: pick.tier,
+            reason: `${out.reason} · ${label(pick.model)} (${used === undefined ? 'uso semanal desconocido' : `uso semanal ${Math.round(used)} %`}${near ? `, más del ${LIGHT_MODEL_USAGE} %` : ''})`
+          }
+      } else {
+        const abundant = remaining !== undefined && remaining > 80
+        const pick = pickModel(d.agent, abundant ? 'hard' : cls?.tier, this.policy(), catalog, abundant ? 1 : cls?.tierConfidence)
+        if (pick)
+          out = {
+            ...out,
+            model: pick.model,
+            tier: pick.tier,
+            reason: `${out.reason} · ${label(pick.model)} (${abundant ? `cuota semanal disponible ${Math.round(remaining!)} %` : pick.guessed ? (cls?.tier ? `tarea ${TIER_LABELS[cls.tier]}${pct(cls.tierConfidence)}, poco segura` : 'dificultad sin estimar') : `tarea ${TIER_LABELS[pick.tier]}${pct(cls?.tierConfidence)}`})`
+          }
+      }
     }
     if (cls?.tierConfidence !== undefined) out = { ...out, tierConfidence: cls.tierConfidence }
     return this.autoEffort() ? this.withEffort(out, session ?? undefined, cls, pins, models) : out

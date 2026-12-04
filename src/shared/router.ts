@@ -139,6 +139,8 @@ export function weeklyHeadroom(limits: AgentLimits | undefined, now = Date.now()
 }
 
 export const HARD_MODEL_CONFIDENCE = 0.8
+// con «solo cerca del límite», a partir de este uso semanal (%) se pasa al modelo ligero
+export const LIGHT_MODEL_USAGE = 95
 export function pickModel(
   agent: AgentId,
   tier: ModelTier | undefined,

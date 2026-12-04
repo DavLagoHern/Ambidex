@@ -41,7 +41,8 @@ describe('chat único: agente y modelo de cada mensaje', () => {
   function setup(classify?: (text: string) => { category?: RouteCategory; tier?: ModelTier; tierConfidence?: number }) {
     const store = memoryStore()
     const project = store.openProject(tmpDir(), 'demo', null)
-    store.saveSettings({ routerMode: 'jev' })
+    // estas pruebas son del modo «decide la dificultad»; el de «ligero solo cerca del límite» tiene la suya
+    store.saveSettings({ routerMode: 'jev', modelPolicy: { ...DEFAULT_MODEL_POLICY, lightOnlyNearLimit: false } })
     const sent: { sessionId: string; opts: SendOptions }[] = []
     const asked: { text: string; difficulty?: boolean }[] = []
     const service = {
@@ -105,6 +106,24 @@ describe('chat único: agente y modelo de cada mensaje', () => {
     expect((await s.dispatcher.sendThread(t.id, 'Retoca el botón', { agent: 'codex' })).decision?.model).toBe('gpt-6.1-terra')
     s.store.saveLimits({ agent: 'claude', updatedAt: Date.now(), windows: [{ label: 'Semana', usedPercent: 1 }, { label: 'Semana Opus', usedPercent: 50 }] })
     expect((await s.dispatcher.sendThread(t.id, 'Retoca el botón', { agent: 'claude' })).decision?.model).toBe('claude-sonnet-5-5')
+  })
+
+  it('ligero solo cerca del límite: el potente siempre y Sonnet/Terra pasado el 95 % semanal', async () => {
+    const s = setup(() => ({ category: 'implement', tier: 'easy', tierConfidence: 1 }))
+    s.store.saveSettings({ modelPolicy: DEFAULT_MODEL_POLICY })
+    const t = s.dispatcher.createThread(s.project.id)
+    // sin datos de uso: el potente aunque la tarea sea sencilla
+    expect((await s.dispatcher.sendThread(t.id, 'Retoca el botón', { agent: 'claude' })).decision?.model).toBe('claude-opus-5-5')
+    for (const agent of ['claude', 'codex'] as const) {
+      s.store.saveLimits({ agent, updatedAt: Date.now(), windows: [{ label: 'Semana', usedPercent: 90, resetsAt: Date.now() / 1000 + 86400 }] })
+      const r = await s.dispatcher.sendThread(t.id, 'Retoca el botón', { agent })
+      expect(r.decision?.model).toBe(agent === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol')
+      expect(r.decision?.reason).toContain('uso semanal 90 %')
+      s.store.saveLimits({ agent, updatedAt: Date.now(), windows: [{ label: 'Semana', usedPercent: 96, resetsAt: Date.now() / 1000 + 86400 }] })
+      const r2 = await s.dispatcher.sendThread(t.id, 'Retoca el botón', { agent })
+      expect(r2.decision?.model).toBe(agent === 'claude' ? 'claude-sonnet-5-5' : 'gpt-6.1-terra')
+      expect(r2.decision?.reason).toContain('más del 95 %')
+    }
   })
 
   it('manda el modelo que fijes en la conversación, también antes de que exista', async () => {
