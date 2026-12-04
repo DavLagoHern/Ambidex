@@ -5375,3 +5375,7 @@ button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgb
 .picked-head .repo-branch { flex: 0 100 auto; min-width: 0; }
 .picked-empty { padding: 3px 10px 3px 34px; font-size: 11px; color: var(--text-3); }
 .picked-repo.folded { padding-bottom: 0; }
+
+/* con varios repos, Cambios crece hasta llenar el panel (sin hueco vacío debajo) */
+.git-body > .section.sec-picked { flex: 1 1 0; min-height: 90px; }
+.git-body > .section.sec-picked > .picked-list { flex: 1 1 auto; min-height: 0; }

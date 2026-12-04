@@ -690,7 +690,7 @@ export function GitPanel() {
     if (!body) return
     const mark = (el: Element) => {
       el.classList.toggle('fade-t', el.scrollTop > 1)
-      el.classList.toggle('fade-b', el.scrollTop + el.clientHeight < el.scrollHeight - 1)
+      el.classList.toggle('fade-b', Math.ceil(el.scrollTop + el.clientHeight) < el.scrollHeight - 2)
     }
     const lists = () => [...body.querySelectorAll('.list-scroll, .picked-list, .history-list')]
     const ro = new ResizeObserver(() => lists().forEach(mark))
@@ -908,12 +908,12 @@ export function GitPanel() {
             {!collapsed.picked && (
               <>
                 {/* sin scroll común: cada repo enseña su cabecera siempre y desplaza solo sus ficheros */}
-                <div ref={pickedRef} className="picked-list" style={{ maxHeight: heights.picked }}>
+                {/* «Cambios» es el bloque principal con varios repos: ocupa todo el hueco libre hasta el Grafo */}
+                <div ref={pickedRef} className="picked-list">
                   {shownList.map((r) => (
                     <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)} />
                   ))}
                 </div>
-                {sash('picked', pickedRef)}
               </>
             )}
           </div>
