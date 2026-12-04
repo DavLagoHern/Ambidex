@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { GitBranch, GitFileStatus, GitWorktree } from '@shared/types'
 import { api } from '../lib/api'
 import { attempt, confirmAsync, setApp, toast, useApp } from '../lib/app-store'
@@ -188,6 +188,9 @@ function Worktrees({ cwd }: { cwd: string }) {
   )
 }
 
+// repos marcados con Ctrl/⌘+clic: sus cambios se ven juntos en «Seleccionados»
+const PickCtx = createContext<{ picked: Set<string>; pick: (path: string) => void }>({ picked: new Set(), pick: () => {} })
+
 function RepoRow({ path, active, hooks, label, depth = 0 }: { path: string; active: boolean; hooks: Parameters<typeof repoMenu>[2]; label?: string; depth?: number }) {
   const ps = usePS()
   const st = useStore((s) => s.repoStatus[path])
@@ -196,7 +199,10 @@ function RepoRow({ path, active, hooks, label, depth = 0 }: { path: string; acti
   const extra = useApp((s) => s.settings?.extraRepos?.[project]) ?? NONE
   const [menu, setMenu] = useState(false)
   const [syncing, setSyncing] = useState(false)
-  const dirty = (st?.files.length ?? 0) > 0
+  const { picked, pick } = useContext(PickCtx)
+  const changes = st?.files.length ?? 0
+  const dirty = changes > 0
+  const unpushed = st?.ahead ?? 0
   const name = label ?? (path === workspace ? basename(path) : relPath(workspace, path))
 
   const sync = async (e: React.MouseEvent) => {
@@ -213,18 +219,21 @@ function RepoRow({ path, active, hooks, label, depth = 0 }: { path: string; acti
   }
 
   return (
-    <div className={`repo-row ${active ? 'active' : ''}`} style={depth ? { paddingLeft: 12 + depth * 14 } : undefined} onClick={() => ps.setRepo(path)} title={path}>
+    <div
+      className={`repo-row ${active ? 'active' : ''} ${picked.has(path) ? 'picked' : ''} ${dirty || unpushed ? 'pending' : ''}`}
+      style={depth ? { paddingLeft: 12 + depth * 14 } : undefined}
+      onClick={(e) => (e.metaKey || e.ctrlKey ? pick(path) : ps.setRepo(path))}
+      title={`${path}\nCtrl/⌘+clic para seleccionar varios`}
+    >
       <Icon.git size={13} />
       <span className="repo-name ellipsis">{name}</span>
       <span className="repo-branch ellipsis">
         <Icon.branch size={11} /> {st?.branch ?? '—'}
         {dirty && '*'}
       </span>
-      {st && (st.ahead > 0 || st.behind > 0) && (
-        <span className="tiny muted">
-          {st.behind > 0 && `${st.behind}↓`} {st.ahead > 0 && `${st.ahead}↑`}
-        </span>
-      )}
+      {dirty && <span className="repo-badge changes" title={`${changes} fichero${changes === 1 ? '' : 's'} con cambios sin commit`}>{changes}</span>}
+      {unpushed > 0 && <span className="repo-badge unpushed" title={`${unpushed} commit${unpushed === 1 ? '' : 's'} sin subir`}>{unpushed}↑</span>}
+      {st && st.behind > 0 && <span className="repo-badge behind" title={`${st.behind} commit${st.behind === 1 ? '' : 's'} por bajar`}>{st.behind}↓</span>}
       <button className="icon-btn" title="Sincronizar (fetch, pull y push)" onClick={sync}>
         <span className={syncing ? 'spin' : ''} style={{ display: 'inline-flex' }}><Icon.refresh size={13} /></span>
       </button>
@@ -272,6 +281,14 @@ function buildRepoTree(root: string, repos: string[]): RepoNode {
     node.repos.push(r)
   }
   return top
+}
+
+const loadPicked = (key: string): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(key) ?? '[]'))
+  } catch {
+    return new Set()
+  }
 }
 
 const treeKey = (root: string) => `ambidex.repoTree:${root}`
@@ -445,6 +462,31 @@ export function GitPanel() {
       return { graph: true }
     }
   })
+  const workspace = useStore((s) => s.workspace)
+  const statuses = useStore((s) => s.repoStatus)
+  const pickKey = `ambidex.repoPick:${workspace}`
+  const [picked, setPicked] = useState<Set<string>>(() => loadPicked(pickKey))
+  useEffect(() => setPicked(loadPicked(pickKey)), [pickKey])
+  const savePicked = (next: Set<string>) => {
+    try {
+      localStorage.setItem(pickKey, JSON.stringify([...next]))
+    } catch {
+      /* sin almacenamiento */
+    }
+    return next
+  }
+  const pick = (path: string) =>
+    setPicked((cur) => {
+      const next = new Set(cur)
+      next.has(path) ? next.delete(path) : next.add(path)
+      return savePicked(next)
+    })
+  const pickDirty = () => {
+    const dirty = repos.filter((r) => (statuses[r]?.files.length ?? 0) > 0)
+    setPicked(savePicked(new Set(dirty)))
+  }
+  const dirtyCount = repos.filter((r) => (statuses[r]?.files.length ?? 0) > 0).length
+  const pickedList = repos.filter((r) => picked.has(r))
   const msgRef = useRef<HTMLTextAreaElement>(null)
   const messageRef = useRef(message)
   messageRef.current = message
@@ -609,10 +651,23 @@ export function GitPanel() {
         <div className="section sec-repos">
           <div className="section-header" onClick={() => toggle('repos')}>
             {collapsed.repos ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.git size={12} className="section-icon" /> Repositorios <span className="count">{repos.length}</span>
+            {dirtyCount > 0 && <span className="repo-badge changes" title={`${dirtyCount} repositorios con cambios`}>{dirtyCount} con cambios</span>}
+            <span className="row-actions" onClick={(e) => e.stopPropagation()}>
+              {dirtyCount > 0 && (
+                <button className="icon-btn" title="Seleccionar todos los repositorios con cambios" onClick={pickDirty}>
+                  <Icon.check size={13} />
+                </button>
+              )}
+              {picked.size > 0 && (
+                <button className="icon-btn" title="Quitar la selección" onClick={() => setPicked(savePicked(new Set()))}>
+                  <Icon.minus size={13} />
+                </button>
+              )}
+            </span>
           </div>
           {!collapsed.repos && (
             <>
-              {repos.length > 0 && <div className="section-scroll repos-scroll"><RepoTree repos={repos} active={repo} hooks={hooks} /></div>}
+              {repos.length > 0 && <div className="section-scroll repos-scroll"><PickCtx.Provider value={{ picked, pick }}><RepoTree repos={repos} active={repo} hooks={hooks} /></PickCtx.Provider></div>}
               {repos.length === 0 && (
                 <div className="empty small">
                   <p>No se han encontrado repositorios Git en esta carpeta.</p>
@@ -627,6 +682,54 @@ export function GitPanel() {
             </>
           )}
         </div>
+
+        {pickedList.length > 0 && (
+          <div className="section sec-picked">
+            <div className="section-header" onClick={() => toggle('picked')}>
+              {collapsed.picked ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.fileEdit size={12} className="section-icon" /> Seleccionados
+              <span className="count">{pickedList.length}</span>
+            </div>
+            {!collapsed.picked && (
+              <div className="section-scroll picked-scroll">
+                {pickedList.map((r) => {
+                  const files = statuses[r]?.files ?? []
+                  const st = statuses[r]
+                  return (
+                    <div key={r} className="picked-repo">
+                      <div className="picked-head" onClick={() => ps.setRepo(r)} title={r}>
+                        <Icon.git size={12} />
+                        <span className="repo-name ellipsis">{basename(r)}</span>
+                        <span className="repo-branch ellipsis">{st?.branch ?? '—'}</span>
+                        {files.length > 0 && <span className="repo-badge changes">{files.length}</span>}
+                        {(st?.ahead ?? 0) > 0 && <span className="repo-badge unpushed">{st!.ahead}↑</span>}
+                        <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), pick(r))}>
+                          <Icon.minus size={12} />
+                        </button>
+                      </div>
+                      {files.length === 0 && <div className="muted small picked-empty">Sin cambios</div>}
+                      {files.filter((f) => f.staged).map((f) => (
+                        <FileRow key={'ps' + f.path} f={f} cwd={r} staged onOpen={() => ps.openDiff(r, f.path, 'staged')} onUnstage={() => run('unstage', () => api.git.unstage(r, [f.path]))} />
+                      ))}
+                      {files.filter((f) => f.unstaged && !f.conflicted).map((f) => (
+                        <FileRow
+                          key={'pu' + f.path}
+                          f={f}
+                          cwd={r}
+                          staged={false}
+                          onOpen={() => (f.untracked ? ps.openFile(`${r}/${f.path}`) : ps.openDiff(r, f.path, 'unstaged'))}
+                          onStage={() => run('stage', () => api.git.stage(r, [f.path]))}
+                          onDiscard={async () => {
+                            if (await confirmAsync(`¿Descartar los cambios en ${f.path}?`, 'No se puede deshacer.', true)) run('discard', () => api.git.discard(r, [{ path: f.path, untracked: f.untracked }]))
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {git?.isRepo && repo && (
           <>
