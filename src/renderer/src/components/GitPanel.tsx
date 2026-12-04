@@ -441,7 +441,8 @@ function PRDialog({ cwd, branch, onClose }: { cwd: string; branch: string; onClo
 // Un repositorio marcado, como en VS Code: su propio mensaje de commit, su botón y sus cambios debajo
 // cada repo seleccionado se pliega por separado (como en VS Code); se recuerda en toda la app
 const PICK_FOLD_KEY = 'ambidex.pickedFolded'
-function PickedRepo({ path, current, picked, onUnpick }: { path: string; current: boolean; picked: boolean; onUnpick: () => void }) {
+// se quita de la selección solo arriba, en Repositorios (⌘+clic): la fila no lleva botones que aparezcan y la desplacen
+function PickedRepo({ path, current }: { path: string; current: boolean }) {
   const ps = usePS()
   const [folded, setFolded] = useState<boolean>(() => {
     try {
@@ -559,14 +560,6 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
               {clean && <span className="picked-clean" title="Sin cambios"><Icon.check size={12} /></span>}
             </>
           )}
-          <button className="icon-btn picked-act" title="Actualizar estado" onClick={(e) => (e.stopPropagation(), ps.refreshRepo(path))}>
-            <Icon.refresh size={12} />
-          </button>
-          {picked && (
-            <button className="icon-btn picked-act" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
-              <Icon.minus size={12} />
-            </button>
-          )}
         </span>
       </div>
       {!folded && clean && <div className="picked-empty">{st.upstream ? 'Sin cambios · rama al día' : 'Sin cambios · rama sin publicar'}</div>}
@@ -600,9 +593,9 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
                   </button>
                 </span>
               </div>
-              {!groups.staged && staged.map((f) => (
+              {!groups.staged && <div className="picked-group-files">{staged.map((f) => (
                 <FileRow key={'ps' + f.path} f={f} cwd={path} staged stats={stats.staged[f.path]} onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
-              ))}
+              ))}</div>}
             </div>
           )}
           <div className={`picked-group changes ${groups.changes || !unstaged.length ? 'folded' : ''}`}>
@@ -627,7 +620,7 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
                 </span>
               )}
             </div>
-            {!groups.changes && unstaged.map((f) => (
+            {!groups.changes && unstaged.length > 0 && <div className="picked-group-files">{unstaged.map((f) => (
               <FileRow
                 key={'pu' + f.path}
                 f={f}
@@ -640,7 +633,7 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
                   if (await confirmAsync(`¿Descartar los cambios en ${f.path}?`, 'No se puede deshacer.', true)) act('discard', () => api.git.discard(path, [{ path: f.path, untracked: f.untracked }]))
                 }}
               />
-            ))}
+            ))}</div>}
           </div>
         </div>
       )}
@@ -761,10 +754,10 @@ export function GitPanel() {
       el.classList.toggle('fade-t', el.scrollTop > 1)
       el.classList.toggle('fade-b', Math.ceil(el.scrollTop + el.clientHeight) < el.scrollHeight - 2)
     }
-    const lists = () => [...body.querySelectorAll('.list-scroll, .picked-list, .history-list')]
+    const lists = () => [...body.querySelectorAll('.list-scroll, .picked-list, .picked-group-files, .history-list')]
     const ro = new ResizeObserver(() => lists().forEach(mark))
     lists().forEach((el) => (ro.observe(el), el.firstElementChild && ro.observe(el.firstElementChild), mark(el)))
-    const onScroll = (e: Event) => e.target instanceof Element && e.target.matches('.list-scroll, .picked-list, .history-list') && mark(e.target)
+    const onScroll = (e: Event) => e.target instanceof Element && e.target.matches('.list-scroll, .picked-list, .picked-group-files, .history-list') && mark(e.target)
     body.addEventListener('scroll', onScroll, true)
     return () => (ro.disconnect(), body.removeEventListener('scroll', onScroll, true))
   })
@@ -980,7 +973,7 @@ export function GitPanel() {
                 {/* «Cambios» es el bloque principal con varios repos: ocupa todo el hueco libre hasta el Grafo */}
                 <div ref={pickedRef} className="picked-list">
                   {shownList.map((r) => (
-                    <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)} />
+                    <PickedRepo key={r} path={r} current={r === repo} />
                   ))}
                 </div>
               </>

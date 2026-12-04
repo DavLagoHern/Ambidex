@@ -5400,3 +5400,6 @@ button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgb
 .picked-group-head .row-actions { display: inline-flex; margin-left: auto; }
 .picked-group-head .row-actions .icon-btn { width: 20px; height: 20px; }
 .picked-group .file-row { padding-left: 28px; }
+
+/* Preparados / Pendientes de cada repo: como mucho 20 ficheros a la vista; si hay más, se desplazan dentro */
+.picked-group-files { max-height: calc(20 * 26px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
