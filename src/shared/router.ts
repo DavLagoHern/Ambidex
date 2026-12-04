@@ -138,6 +138,20 @@ export function weeklyHeadroom(limits: AgentLimits | undefined, now = Date.now()
   return 100 - Math.max(...weekly.map(w => w.usedPercent))
 }
 
+// Agente para tareas cortas (mensaje de commit): el fijado en ajustes, o con 'auto' el que más margen semanal
+// tenga; sin datos de uso de ninguno, Claude (si está activo)
+export function pickLightAgent(pref: AgentId | 'auto' | undefined, limits: Partial<Record<AgentId, AgentLimits>>, enabled: AgentId[] = ['claude', 'codex'], now = Date.now()): AgentId {
+  const on: AgentId[] = enabled.length ? enabled : ['claude', 'codex']
+  if (pref && pref !== 'auto' && on.includes(pref)) return pref
+  let best: AgentId = on.includes('claude') ? 'claude' : on[0]
+  let room = -1
+  for (const a of on) {
+    const h = weeklyHeadroom(limits[a], now)
+    if (h !== undefined && h > room) (best = a), (room = h)
+  }
+  return best
+}
+
 export const HARD_MODEL_CONFIDENCE = 0.8
 // con «solo cerca del límite», a partir de este uso semanal (%) se pasa al modelo ligero
 export const LIGHT_MODEL_USAGE = 95

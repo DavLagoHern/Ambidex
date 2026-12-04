@@ -1071,11 +1071,11 @@ export function SettingsModal() {
                   ))}
                 </div>
               </Row>
-              <Row label="Mensajes de commit" hint="Agente que genera el mensaje con el botón ✦ Generar">
+              <Row label="Mensajes de commit" hint="Quién escribe el mensaje con ✦, siempre con su modelo ligero (Haiku o el ligero de Codex). «Más margen»: el que tenga más uso semanal libre">
                 <div className="seg">
-                  {(['claude', 'codex'] as AgentId[]).map((a) => (
-                    <button key={a} className={settings.commitAgent === a ? 'on' : ''} onClick={() => set({ commitAgent: a })}>
-                      {AGENT_NAMES[a]}
+                  {(['auto', 'claude', 'codex'] as const).map((a) => (
+                    <button key={a} className={(settings.commitAgent ?? 'auto') === a ? 'on' : ''} onClick={() => set({ commitAgent: a })}>
+                      {a === 'auto' ? 'Más margen' : AGENT_NAMES[a]}
                     </button>
                   ))}
                 </div>

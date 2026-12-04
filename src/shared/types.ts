@@ -474,7 +474,8 @@ export interface Settings {
   codexEffort?: string
   claudeMode: ClaudeMode
   codexSandbox: CodexSandbox
-  commitAgent: AgentId
+  // 'auto': el agente con más margen de uso semanal
+  commitAgent: AgentId | 'auto'
   defaultAgent: AgentId
   stripApiKeys: boolean
   theme: Theme
@@ -606,7 +607,7 @@ export const DEFAULT_AUTO_COMPACT = 200_000
 export const DEFAULT_SETTINGS: Settings = {
   claudeMode: 'acceptEdits',
   codexSandbox: 'workspace-write',
-  commitAgent: 'claude',
+  commitAgent: 'auto',
   defaultAgent: 'claude',
   stripApiKeys: true,
   theme: 'dark',

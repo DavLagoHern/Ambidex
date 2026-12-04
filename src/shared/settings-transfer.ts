@@ -16,7 +16,7 @@ const PORTABLE: Record<string, Kind> = {
   codexEffort: 'string',
   claudeMode: 'string',
   codexSandbox: 'string',
-  commitAgent: ['claude', 'codex'],
+  commitAgent: ['auto', 'claude', 'codex'],
   defaultAgent: ['claude', 'codex'],
   stripApiKeys: 'boolean',
   theme: 'string',

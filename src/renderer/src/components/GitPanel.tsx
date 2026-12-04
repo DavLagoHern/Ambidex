@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { GitBranch, GitFileStatus, GitWorktree } from '@shared/types'
 import { api } from '../lib/api'
-import { attempt, confirmAsync, setApp, toast, useApp } from '../lib/app-store'
+import { attempt, confirmAsync, getApp, setApp, toast, useApp } from '../lib/app-store'
 import { usePS, useStore } from '../lib/project-store'
 import { basename, dirname, errMsg, relPath, timeAgo } from '../lib/utils'
 import { gitPrimaryAction } from '../lib/git-primary-action'
+import { pickLightAgent } from '@shared/router'
 import { cloneRepo, MenuTree, repoMenu } from './GitMenu'
 import { HistoryList } from './HistoryPanel'
 import { Icon } from './Icons'
@@ -15,6 +16,30 @@ const COMMIT_PROMPT = `Escribe un mensaje de commit para el diff que recibes por
 Formato: una línea de resumen en imperativo (máx. 72 caracteres), una línea en blanco y, solo si aporta, un cuerpo breve con viñetas explicando el porqué.
 Usa el mismo idioma y estilo (p. ej. Conventional Commits) que los commits recientes que se incluyen al principio.
 Responde SOLO con el mensaje, sin comillas ni bloques de código.`
+
+// Mensaje de commit con el modelo ligero (Haiku o el ligero de Codex) del agente con más margen semanal
+async function generateCommitMessage(repo: string, files: GitFileStatus[]) {
+  const { settings, limits } = getApp()
+  const agent = pickLightAgent(settings?.commitAgent, limits, settings?.enabledAgents)
+  let diff = await api.git.diffText(repo, true)
+  if (!diff.trim()) diff = await api.git.diffText(repo, false)
+  const untracked = files.filter((f) => f.untracked).map((f) => f.path)
+  if (!diff.trim() && !untracked.length) throw new Error('No hay cambios')
+  const recent = (await api.git.log(repo, 8, 0, false)).map((c) => `- ${c.subject}`).join('\n')
+  const input = `Commits recientes:\n${recent || '(ninguno)'}\n\n${untracked.length ? `Ficheros nuevos sin seguimiento: ${untracked.join(', ')}\n\n` : ''}${diff.slice(0, 24000)}`
+  const msg = await api.oneShot(agent, repo, COMMIT_PROMPT, input)
+  return msg.replace(/^```\w*\n?|```$/g, '').trim()
+}
+
+function GenerateButton({ busy, disabled, onClick }: { busy: boolean; disabled: boolean; onClick: () => void }) {
+  const pref = useApp((s) => s.settings?.commitAgent)
+  const who = pref === 'claude' ? 'Claude (Haiku)' : pref === 'codex' ? 'Codex (modelo ligero)' : 'el agente con más margen semanal, con su modelo ligero'
+  return (
+    <button className="btn icon-only generate" disabled={disabled} onClick={onClick} title={`Generar mensaje con ${who}`}>
+      {busy ? <Icon.spinner size={14} className="spin" /> : <Icon.sparkles size={14} />}
+    </button>
+  )
+}
 
 function FileRow({
   f, cwd, staged, stats, onStage, onUnstage, onDiscard, onOpen
@@ -578,6 +603,7 @@ function PickedRepo({ path, current }: { path: string; current: boolean }) {
             {action === 'pull' ? <Icon.down size={13} /> : action === 'push' ? <Icon.up size={13} /> : <Icon.check size={13} />}
             {action === 'pull' ? `Pull · ${st?.behind}` : action === 'push' ? `Push · ${st?.ahead}` : busy === 'commit' ? 'Commit…' : staged.length ? 'Commit' : 'Commit todo'}
           </button>
+          <GenerateButton busy={busy === 'generate'} disabled={!!busy || !files.length} onClick={() => act('generate', async () => setMessage(await generateCommitMessage(path, files)))} />
         </div>
       </div>}
       {!folded && !loading && !clean && (
@@ -833,18 +859,9 @@ export function GitPanel() {
   }, [message])
 
   const generate = async () => {
-    const agent = settings?.commitAgent || 'claude'
     setBusy('generate')
     try {
-      let diff = await api.git.diffText(repo, true)
-      if (!diff.trim()) diff = await api.git.diffText(repo, false)
-      const untracked = ps.state.git?.files.filter((f) => f.untracked).map((f) => f.path) ?? []
-      if (!diff.trim() && !untracked.length) throw new Error('No hay cambios')
-      const recent = (await api.git.log(repo, 8, 0, false)).map((c) => `- ${c.subject}`).join('\n')
-      const input = `Commits recientes:\n${recent || '(ninguno)'}\n\n${untracked.length ? `Ficheros nuevos sin seguimiento: ${untracked.join(', ')}\n\n` : ''}${diff.slice(0, 24000)}`
-      const model = agent === 'claude' ? settings?.claudeModel : settings?.codexModel
-      const msg = await api.oneShot(agent, repo, COMMIT_PROMPT, input, model || undefined)
-      setMessage(msg.replace(/^```\w*\n?|```$/g, '').trim())
+      setMessage(await generateCommitMessage(repo, ps.state.git?.files ?? []))
     } catch (e) {
       toast(errMsg(e), 'error')
     }
@@ -1060,9 +1077,7 @@ export function GitPanel() {
                   {primaryAction === 'pull' ? <Icon.down size={13} /> : primaryAction === 'push' ? <Icon.up size={13} /> : <Icon.check size={13} />}
                   {primaryAction === 'pull' ? busy === 'pull' ? 'Pull…' : `Pull · ${git.behind}` : primaryAction === 'push' ? busy === 'push' ? 'Push…' : `Push · ${git.ahead}` : busy === 'commit' ? 'Commit…' : staged.length || amend ? 'Commit' : 'Commit todo'}
                 </button>
-                <button className="btn icon-only generate" disabled={!!busy} onClick={generate} title={`Generar mensaje con ${settings?.commitAgent === 'codex' ? 'Codex' : 'Claude'}`}>
-                  {busy === 'generate' ? <Icon.spinner size={14} /> : <Icon.sparkles size={14} />}
-                </button>
+                <GenerateButton busy={busy === 'generate'} disabled={!!busy} onClick={generate} />
               </div>
             </div>
             </div>}
