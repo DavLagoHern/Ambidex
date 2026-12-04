@@ -5384,5 +5384,19 @@ button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgb
 .picked-group-head { display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px 0 22px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); cursor: pointer; user-select: none; }
 .picked-group-head:hover { color: var(--text-2); }
 .picked-group-head .row-actions { margin-left: auto; }
-.picked-group-head:hover .row-actions { display: inline-flex; }
 .picked-group .file-row { padding-left: 30px; }
+
+/* acciones de cada fichero: aparecen al pasar el ratón (su hueco está reservado, nada se mueve) */
+.git-body .file-row:hover .row-actions { visibility: visible; }
+/* cabeceras Preparados / Pendientes de cada repo: mismo lenguaje que las de un solo repo */
+.picked-group-head { height: 24px; margin: 2px 4px 0; padding: 0 4px 0 18px; border-radius: 6px; }
+.picked-group-head:hover { background: var(--bg-hover); }
+.picked-group-head .section-icon { flex: none; }
+.picked-group.staged .section-icon, .picked-group.staged .count { color: var(--green); }
+.picked-group.changes .section-icon, .picked-group.changes .count { color: var(--yellow); }
+.picked-group-head .count { background: transparent; border: 1px solid var(--border-strong); }
+.picked-group.staged .count { border-color: #4ec27d55; }
+.picked-group.changes .count { border-color: #e5b85c55; }
+.picked-group-head .row-actions { display: inline-flex; margin-left: auto; }
+.picked-group-head .row-actions .icon-btn { width: 20px; height: 20px; }
+.picked-group .file-row { padding-left: 28px; }

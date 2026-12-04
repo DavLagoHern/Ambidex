@@ -484,6 +484,18 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const files = st?.files ?? []
+  // +/− líneas por fichero, como en la vista de un solo repo (se recalcula cuando cambia su estado)
+  const [stats, setStats] = useState<{ staged: Record<string, [number, number]>; unstaged: Record<string, [number, number]> }>({ staged: {}, unstaged: {} })
+  useEffect(() => {
+    if (!st || !st.files.length) return
+    let live = true
+    Promise.all([api.git.numstat(path, true), api.git.numstat(path, false)])
+      .then(([staged, unstaged]) => live && setStats({ staged, unstaged }))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [path, st])
   const staged = files.filter((f) => f.staged)
   const unstaged = files.filter((f) => f.unstaged && !f.conflicted)
   const act = async (label: string, fn: () => Promise<unknown>, ok?: string) => {
@@ -578,9 +590,9 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
       {!folded && !loading && !clean && (
         <div className="picked-files">
           {staged.length > 0 && (
-            <div className={`picked-group ${groups.staged ? 'folded' : ''}`}>
+            <div className={`picked-group staged ${groups.staged ? 'folded' : ''}`}>
               <div className="picked-group-head" onClick={() => toggleGroup('staged')}>
-                {groups.staged ? <Icon.chevronRight size={11} /> : <Icon.chevronDown size={11} />} Preparados
+                {groups.staged ? <Icon.chevronRight size={11} /> : <Icon.chevronDown size={11} />} <Icon.check size={11} className="section-icon" /> Preparados
                 <span className="count">{staged.length}</span>
                 <span className="row-actions" onClick={(e) => e.stopPropagation()}>
                   <button className="icon-btn" title="Quitar todo del stage" onClick={() => act('unstage', () => api.git.unstage(path, staged.map((f) => f.path)))}>
@@ -589,13 +601,13 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
                 </span>
               </div>
               {!groups.staged && staged.map((f) => (
-                <FileRow key={'ps' + f.path} f={f} cwd={path} staged onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
+                <FileRow key={'ps' + f.path} f={f} cwd={path} staged stats={stats.staged[f.path]} onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
               ))}
             </div>
           )}
-          <div className={`picked-group ${groups.changes || !unstaged.length ? 'folded' : ''}`}>
+          <div className={`picked-group changes ${groups.changes || !unstaged.length ? 'folded' : ''}`}>
             <div className="picked-group-head" onClick={() => toggleGroup('changes')}>
-              {groups.changes || !unstaged.length ? <Icon.chevronRight size={11} /> : <Icon.chevronDown size={11} />} Pendientes
+              {groups.changes || !unstaged.length ? <Icon.chevronRight size={11} /> : <Icon.chevronDown size={11} />} <Icon.fileEdit size={11} className="section-icon" /> Pendientes
               <span className="count">{unstaged.length}</span>
               {unstaged.length > 0 && (
                 <span className="row-actions" onClick={(e) => e.stopPropagation()}>
@@ -621,6 +633,7 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
                 f={f}
                 cwd={path}
                 staged={false}
+                stats={stats.unstaged[f.path]}
                 onOpen={() => (f.untracked ? ps.openFile(`${path}/${f.path}`) : ps.openDiff(path, f.path, 'unstaged'))}
                 onStage={() => act('stage', () => api.git.stage(path, [f.path]))}
                 onDiscard={async () => {
