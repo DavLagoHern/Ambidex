@@ -565,6 +565,8 @@ export function GitPanel() {
   // con una selección hecha, el repositorio activo se trabaja dentro de la misma lista (no en un bloque aparte)
   const multi = pickedList.length > 0
   const shownList = multi ? repos.filter((r) => picked.has(r) || r === repo) : []
+  const pendingFiles = shownList.reduce((n, r) => n + (statuses[r]?.files.filter((f) => f.unstaged && !f.conflicted).length ?? 0), 0)
+  const pendingRepos = shownList.filter((r) => statuses[r]?.files.some((f) => f.unstaged && !f.conflicted)).length
   const msgRef = useRef<HTMLTextAreaElement>(null)
   const messageRef = useRef(message)
   messageRef.current = message
@@ -761,6 +763,15 @@ export function GitPanel() {
           )}
         </div>
 
+        {multi && (
+          <div className="section sec-pending-sum">
+            <div className="section-header" style={{ cursor: 'default' }}>
+              <Icon.fileEdit size={12} className="section-icon" /> Pendientes
+              <span className={`count ${pendingFiles ? 'hot' : ''}`}>{pendingFiles}</span>
+              {pendingRepos > 0 && <span className="muted small">en {pendingRepos} repo{pendingRepos === 1 ? '' : 's'}</span>}
+            </div>
+          </div>
+        )}
         {multi && (
           <div className="section sec-picked">
             <div className="section-header" onClick={() => toggle('picked')}>

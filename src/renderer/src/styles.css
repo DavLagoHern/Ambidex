@@ -5318,3 +5318,5 @@ button.sb-item:hover {
 .picked-head .repo-name { flex: 1; }
 .picked-empty { padding: 4px 16px; }
 .picked-repo.current .picked-head { box-shadow: inset 2px 0 0 var(--accent); }
+.git-body > .section.sec-pending-sum { flex: 0 0 auto; }
+.git-body .section-header .count.hot { background: var(--yellow); color: #1a1405; border-color: transparent; font-weight: 700; }
