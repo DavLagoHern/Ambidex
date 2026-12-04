@@ -5205,7 +5205,7 @@ button.sb-item:hover {
 }
 /* Repositorios: sección propia con su scroll; el borde inferior de cada lista se arrastra para cambiar su alto */
 .git-body > .section.sec-repos { flex: 0 0 auto; }
-.git-body .repos-scroll { max-height: 200px; overflow-y: auto; overflow-x: hidden; }
+.git-body .repos-scroll { max-height: 70vh; overflow-y: auto; overflow-x: hidden; }
 .git-body .repos-scroll,
 .git-body > .section.fill > .section-scroll:not(.flush) { resize: vertical; }
 
@@ -5311,7 +5311,8 @@ button.sb-item:hover {
 .repo-row.pending { color: var(--text); box-shadow: inset 2px 0 0 var(--yellow); }
 .repo-row.picked { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .git-body .section-header .repo-badge { margin-left: 6px; }
-.git-body .picked-scroll { max-height: 480px; overflow-y: auto; overflow-x: hidden; resize: vertical; }
+.git-body > .section.sec-picked { flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; }
+.git-body .picked-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .picked-head { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 10px; margin: 2px 4px 0; border-radius: 7px; background: var(--bg-surface); cursor: pointer; color: var(--text); }
 .picked-head .repo-branch { flex: 0 1 auto; color: var(--text-2); }
 .picked-head .repo-name { flex: 1; }
