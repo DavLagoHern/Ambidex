@@ -5320,3 +5320,7 @@ button.sb-item:hover {
 .picked-repo.current .picked-head { box-shadow: inset 2px 0 0 var(--accent); }
 .git-body > .section.sec-pending-sum { flex: 0 0 auto; }
 .git-body .section-header .count.hot { background: var(--yellow); color: #1a1405; border-color: transparent; font-weight: 700; }
+
+/* Pendientes va justo bajo Repositorios, no al fondo */
+.git-body > .section.sec-repos { order: -3; }
+.git-body > .section.sec-changes { order: -2; }
