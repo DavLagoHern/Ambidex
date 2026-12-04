@@ -437,7 +437,14 @@ export function GitPanel() {
   const [branchMenu, setBranchMenu] = useState(false)
   const [globalMenu, setGlobalMenu] = useState(false)
   const [stats, setStats] = useState<{ staged: Record<string, [number, number]>; unstaged: Record<string, [number, number]> }>({ staged: {}, unstaged: {} })
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ graph: true })
+  // secciones plegadas: iguales en toda la app, no por proyecto
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      return { graph: true, ...JSON.parse(localStorage.getItem('ambidex.gitSections') ?? '{}') }
+    } catch {
+      return { graph: true }
+    }
+  })
   const msgRef = useRef<HTMLTextAreaElement>(null)
   const messageRef = useRef(message)
   messageRef.current = message
@@ -550,7 +557,16 @@ export function GitPanel() {
     )
   }
 
-  const toggle = (k: string) => setCollapsed((c) => ({ ...c, [k]: !c[k] }))
+  const toggle = (k: string) =>
+    setCollapsed((c) => {
+      const next = { ...c, [k]: !c[k] }
+      try {
+        localStorage.setItem('ambidex.gitSections', JSON.stringify(next))
+      } catch {
+        // sin almacenamiento local, se queda solo en esta sesión
+      }
+      return next
+    })
 
   return (
     <div className="panel">

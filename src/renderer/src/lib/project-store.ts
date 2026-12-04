@@ -151,6 +151,17 @@ function rememberDock(t: DockNode) {
   }
 }
 
+// La distribución es de la app, no del proyecto ni de la conexión: se guarda aparte y todos los proyectos la comparten
+const APP_LAYOUT = 'ambidex.layout'
+type AppLayout = { dock?: unknown; panels?: Partial<Panels>; folded?: DockPanel[]; layout?: 'chat' | 'code' }
+function appLayout(): AppLayout | null {
+  try {
+    return JSON.parse(localStorage.getItem(APP_LAYOUT) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
 const NO_FILES: string[] = []
 
 // las pestañas web guardadas solo vuelven si son http(s); las vacías no se restauran
@@ -285,6 +296,12 @@ export class ProjectStore {
     const ui: UiState = {}
     for (const k of UI_KEYS) (ui as Record<string, unknown>)[k] = this.state[k]
     api.projects.saveUi(this.id, ui).catch(() => {})
+    try {
+      const { dock, panels, folded, layout } = this.state
+      localStorage.setItem(APP_LAYOUT, JSON.stringify({ dock, panels, folded, layout }))
+    } catch {
+      // sin almacenamiento local, cada proyecto conserva la suya
+    }
   }
 
   // ---------- ciclo de vida ----------
@@ -313,6 +330,14 @@ export class ProjectStore {
     const orchMap: Record<string, Orchestration> = {}
     for (const o of orchs) orchMap[o.id] = o
     const activeThread = ui.activeThread && threadMap[ui.activeThread] ? ui.activeThread : (threads[0]?.id ?? null)
+    const app = appLayout()
+    if (app) {
+      ui.dock = upgradeDock(app.dock) ?? ui.dock
+      ui.folded = Array.isArray(app.folded) ? app.folded : ui.folded
+      ui.layout = app.layout ?? ui.layout
+      // el terminal depende de las terminales de cada proyecto: ese se queda como estaba
+      ui.panels = { ...ui.panels, ...app.panels, bottom: ui.panels?.bottom ?? app.panels?.bottom } as Panels
+    }
     this.set({
       ...ui,
       threads: threadMap,
