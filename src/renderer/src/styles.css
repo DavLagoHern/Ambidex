@@ -5325,16 +5325,24 @@ button.sb-item:hover {
 .list-sash::after { content: ''; position: absolute; left: 40%; right: 40%; top: 2px; height: 2px; border-radius: 1px; background: var(--border-strong); opacity: 0.6; }
 .list-sash:hover::after, body.sash-dragging .list-sash::after { background: var(--accent); opacity: 1; left: 0; right: 0; }
 body.sash-dragging { cursor: row-resize; user-select: none; }
-.git-body > .section.sec-staged, .git-body > .section.sec-changes, .git-body > .section.sec-picked, .git-body > .section.sec-repos { flex: none; }
 .git-body > .section.sec-changes { margin-top: 0; }
 
 .switch:disabled { opacity: 0.4; cursor: default; }
 
-/* Grafo pegado al fondo del panel: plegado es solo su cabecera; abierto tiene el alto que le des (y cede si no cabe) */
-.git-body > .section.graph { margin-top: auto; display: flex; flex-direction: column; flex: none; }
-/* su alto es el que le das: si no cabe todo, el panel se desplaza en vez de aplastarlo */
-.git-body > .section.graph > .graph-scroll { flex: none; }
 /* Seleccionados: cada repo con su cabecera siempre visible, plegable, y sus ficheros con alto propio */
 .picked-fold { width: 16px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; padding: 0; color: var(--text-3); cursor: pointer; border-radius: 3px; }
 button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgba(255,255,255,0.06)); }
 .picked-repo > .picked-files { margin-top: 2px; }
+
+/* Panel Git sin scroll general: cada apartado se desplaza por dentro. Cada lista pide el alto que le diste y, si
+   no cabe todo, todas ceden en proporción (nunca por debajo de unas filas). Cabeceras y caja de commit, fijas. */
+.panel-body.git-body { overflow: hidden; }
+.git-body > .section.sec-repos, .git-body > .section.sec-picked, .git-body > .section.sec-staged,
+.git-body > .section.sec-changes, .git-body > .section.graph { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow: hidden; }
+.git-body > .section > .section-header, .git-body > .section > .list-sash { flex: none; }
+.git-body > .section > .list-scroll, .git-body > .section > .picked-list, .git-body > .section > .graph-scroll { flex: 0 1 auto; min-height: 56px; }
+/* Seleccionados: si hay muchos repos, el apartado se desplaza y dentro cada repo desplaza sus ficheros */
+.git-body > .section > .picked-list { overflow-y: auto; overflow-x: hidden; }
+.picked-repo > .picked-files { flex: none; }
+/* Grafo pegado al fondo: plegado es solo su cabecera; abierto, el alto que le des con el tirador de encima */
+.git-body > .section.graph { margin-top: auto; }
