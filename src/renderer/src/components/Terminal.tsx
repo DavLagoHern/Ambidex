@@ -7,6 +7,7 @@ import type { AgentId } from '@shared/types'
 import { findLinks, isLocalUrl } from '@shared/web'
 import { api, on } from '../lib/api'
 import { useApp } from '../lib/app-store'
+import { onSelectAll } from '../lib/select-all'
 
 const THEMES: Record<'dark' | 'light', ITheme> = {
   dark: {
@@ -120,6 +121,7 @@ export function TerminalView({
     })
     term.onData((d) => api.term.write(id, d))
     term.onResize(({ cols, rows }) => api.term.resize(id, cols, rows))
+    const offSelectAll = onSelectAll(host.current, () => term.selectAll())
     api.term
       .create(id, { cwd, login, dev })
       .then((r) => {
@@ -143,6 +145,7 @@ export function TerminalView({
     ro.observe(host.current!)
     return () => {
       ro.disconnect()
+      offSelectAll()
       offData()
       offExit()
       if (!detach) api.term.kill(id)

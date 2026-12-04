@@ -9,6 +9,7 @@ import { monacoTheme } from '../lib/monaco'
 import { Tab, usePS, useStore } from '../lib/project-store'
 import { errMsg, langFor } from '../lib/utils'
 import { Icon } from './Icons'
+import { onSelectAll } from '../lib/select-all'
 import { Markdown } from './Markdown'
 import { FileViewer, viewerKind } from './FileViewer'
 
@@ -161,6 +162,7 @@ function TextEditor({ tab, visible }: { tab: Extract<Tab, { kind: 'file' }>; vis
           editor.layout()
           editor.render(true)
           editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save(editor.getValue()))
+          editor.onDidDispose(onSelectAll(editor.getDomNode(), () => editor.trigger('menu', 'editor.action.selectAll', null)))
           if (tab.line) {
             editor.revealLineInCenter(tab.line)
             editor.setPosition({ lineNumber: tab.line, column: 1 })

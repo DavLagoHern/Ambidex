@@ -1,10 +1,12 @@
 import { installNativeBridge } from './lib/native'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import { installSelectAll } from './lib/select-all'
 
 // La misma página sirve a la ventana principal, a las ventanas web flotantes (#web=<url>)
 // y a los paneles sacados a otra ventana (#panel=<panel>&project=<id>)
 await installNativeBridge()
+installSelectAll()
 const root = createRoot(document.getElementById('root')!)
 const web = new URLSearchParams(location.hash.slice(1)).get('web')
 const panel = new URLSearchParams(location.hash.slice(1))

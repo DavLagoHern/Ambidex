@@ -799,7 +799,8 @@ pub fn menu(app: &tauri::App) -> tauri::Result<()> {
             &PredefinedMenuItem::cut(handle, Some("Cortar"))?,
             &PredefinedMenuItem::copy(handle, Some("Copiar"))?,
             &PredefinedMenuItem::paste(handle, Some("Pegar"))?,
-            &PredefinedMenuItem::select_all(handle, Some("Seleccionar todo"))?,
+            // propio, no el de WebKit: la vista con el foco decide (el editor selecciona el fichero entero)
+            &MenuItem::with_id(handle, "select-all", "Seleccionar todo", true, Some("CmdOrCtrl+A"))?,
         ],
     )?;
     menu.append(&edit)?;
@@ -858,6 +859,11 @@ pub fn menu(app: &tauri::App) -> tauri::Result<()> {
                 .lock()
                 .unwrap()
                 .insert(request.to_string(), json!(value));
+        } else if id == "select-all" {
+            // solo responde la vista con el foco; las páginas web, con la selección de siempre
+            for (_, view) in app.webviews() {
+                let _ = view.eval("if(document.hasFocus()){if(window.__ambidexSelectAll)window.__ambidexSelectAll();else document.execCommand('selectAll')}");
+            }
         } else {
             crate::push(app, "menu", json!({"command":id}));
         }

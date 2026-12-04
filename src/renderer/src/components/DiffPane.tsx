@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../lib/app-store'
 import { monacoTheme } from '../lib/monaco'
 import { langFor } from '../lib/utils'
+import { onSelectAll } from '../lib/select-all'
 
 // Los modelos se conservan con rutas estables: evita el error "TextModel got disposed before DiffEditorWidget model got reset"
 export function DiffPane({ id, path, original, modified, inline }: { id: string; path: string; original: string; modified: string; inline: boolean }) {
@@ -36,6 +37,8 @@ export function DiffPane({ id, path, original, modified, inline }: { id: string;
       theme={monacoTheme(theme)}
       onMount={(editor) => {
         instance.current = editor
+        for (const side of [editor.getOriginalEditor(), editor.getModifiedEditor()])
+          editor.onDidDispose(onSelectAll(side.getDomNode(), () => side.trigger('menu', 'editor.action.selectAll', null)))
         editor.onDidDispose(() => { if (instance.current === editor) instance.current = null })
         editor.onDidUpdateDiff(() => { setReady(true); paint() })
         if (editor.getLineChanges() !== null) setReady(true)
