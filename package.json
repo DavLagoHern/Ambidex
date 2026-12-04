@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build --bundles app",
+    "build": "PATH=\"$HOME/.cargo/bin:$PATH\" tauri build --bundles app",
     "start": "open src-tauri/target/release/bundle/macos/Ambidex.app",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning vitest run",
