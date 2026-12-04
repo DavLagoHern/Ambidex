@@ -441,9 +441,8 @@ function PRDialog({ cwd, branch, onClose }: { cwd: string; branch: string; onClo
 // Un repositorio marcado, como en VS Code: su propio mensaje de commit, su botón y sus cambios debajo
 // cada repo seleccionado se pliega por separado (como en VS Code); se recuerda en toda la app
 const PICK_FOLD_KEY = 'ambidex.pickedFolded'
-function PickedRepo({ path, current, picked, onUnpick, filesHeight, onFilesHeight }: { path: string; current: boolean; picked: boolean; onUnpick: () => void; filesHeight: number; onFilesHeight: (px?: number) => void }) {
+function PickedRepo({ path, current, picked, onUnpick }: { path: string; current: boolean; picked: boolean; onUnpick: () => void }) {
   const ps = usePS()
-  const filesRef = useRef<HTMLDivElement>(null)
   const [folded, setFolded] = useState<boolean>(() => {
     try {
       return !!JSON.parse(localStorage.getItem(PICK_FOLD_KEY) ?? '{}')[path]
@@ -524,7 +523,7 @@ function PickedRepo({ path, current, picked, onUnpick, filesHeight, onFilesHeigh
           </button>
         </div>
       </div>}
-      {!folded && files.length > 0 && <><div ref={filesRef} className="section-scroll list-scroll picked-files" style={{ maxHeight: filesHeight }}>
+      {!folded && files.length > 0 && <><div className="picked-files">
       {staged.map((f) => (
         <FileRow key={'ps' + f.path} f={f} cwd={path} staged onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
       ))}
@@ -541,8 +540,7 @@ function PickedRepo({ path, current, picked, onUnpick, filesHeight, onFilesHeigh
           }}
         />
       ))}
-      </div>
-      <Sash target={filesRef} onResize={onFilesHeight} onReset={() => onFilesHeight()} /></>}
+      </div></>}
     </div>
   )
 }
@@ -550,7 +548,7 @@ function PickedRepo({ path, current, picked, onUnpick, filesHeight, onFilesHeigh
 // Alto máximo de cada lista del panel (Repositorios, Seleccionados, Preparados, Pendientes). Es de la app, no del
 // proyecto. Una lista corta ocupa solo lo suyo (nunca deja hueco); una larga se queda en su alto y se desplaza dentro.
 const HEIGHTS_KEY = 'ambidex.gitHeights'
-const DEFAULT_HEIGHTS: Record<string, number> = { repos: 220, picked: 380, staged: 160, changes: 260, graph: 320, pickedFiles: 200 }
+const DEFAULT_HEIGHTS: Record<string, number> = { repos: 220, picked: 380, staged: 160, changes: 260, graph: 320 }
 const MIN_LIST = 52
 function useHeights() {
   const [heights, setHeights] = useState<Record<string, number>>(() => {
@@ -592,7 +590,7 @@ function Sash({ target, onResize, onReset, up: above }: { target: React.RefObjec
     window.addEventListener('pointerup', up)
     document.body.classList.add('sash-dragging')
   }
-  return <div className="list-sash" onPointerDown={down} onDoubleClick={onReset} title="Arrastra para cambiar el alto · doble clic para restablecerlo" />
+  return <div className={`list-sash ${above ? 'top' : ''}`} onPointerDown={down} onDoubleClick={onReset} title="Arrastra el borde para cambiar el alto · doble clic para restablecerlo" />
 }
 
 export function GitPanel() {
@@ -650,6 +648,23 @@ export function GitPanel() {
   const changesRef = useRef<HTMLDivElement>(null)
   const sash = (k: string, ref: React.RefObject<HTMLDivElement | null>, up?: boolean) => <Sash target={ref} up={up} onResize={(px) => setHeight(k, px)} onReset={() => setHeight(k, DEFAULT_HEIGHTS[k])} />
   const graphRef = useRef<HTMLDivElement>(null)
+  const pickedRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  // donde una lista se corta, se difumina el borde (arriba, abajo o los dos) para que se note que sigue
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!body) return
+    const mark = (el: Element) => {
+      el.classList.toggle('fade-t', el.scrollTop > 1)
+      el.classList.toggle('fade-b', el.scrollTop + el.clientHeight < el.scrollHeight - 1)
+    }
+    const lists = () => [...body.querySelectorAll('.list-scroll, .picked-list, .history-list')]
+    const ro = new ResizeObserver(() => lists().forEach(mark))
+    lists().forEach((el) => (ro.observe(el), el.firstElementChild && ro.observe(el.firstElementChild), mark(el)))
+    const onScroll = (e: Event) => e.target instanceof Element && e.target.matches('.list-scroll, .picked-list, .history-list') && mark(e.target)
+    body.addEventListener('scroll', onScroll, true)
+    return () => (ro.disconnect(), body.removeEventListener('scroll', onScroll, true))
+  })
   const msgRef = useRef<HTMLTextAreaElement>(null)
   const messageRef = useRef(message)
   messageRef.current = message
@@ -805,7 +820,7 @@ export function GitPanel() {
         </span>
       </div>
 
-      <div className="panel-body git-body">
+      <div ref={bodyRef} className="panel-body git-body">
         <div className="section sec-repos">
           <div className="section-header" onClick={() => toggle('repos')}>
             {collapsed.repos ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.git size={12} className="section-icon" /> Repositorios <span className="count">{repos.length}</span>
@@ -859,12 +874,12 @@ export function GitPanel() {
             {!collapsed.picked && (
               <>
                 {/* sin scroll común: cada repo enseña su cabecera siempre y desplaza solo sus ficheros */}
-                <div className="picked-list">
+                <div ref={pickedRef} className="picked-list" style={{ maxHeight: heights.picked }}>
                   {shownList.map((r) => (
-                    <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)}
-                      filesHeight={heights.pickedFiles} onFilesHeight={(px) => setHeight('pickedFiles', px ?? DEFAULT_HEIGHTS.pickedFiles)} />
+                    <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)} />
                   ))}
                 </div>
+                {sash('picked', pickedRef)}
               </>
             )}
           </div>

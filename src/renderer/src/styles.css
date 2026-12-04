@@ -5321,9 +5321,14 @@ button.sb-item:hover {
 /* Listas del panel Git con alto propio: solo ocupan lo que tienen y, si son largas, se desplazan dentro.
    El tirador de debajo cambia ese alto. Nada se estira para rellenar salvo el Grafo, que va al final. */
 .git-body .list-scroll { overflow-y: auto; overflow-x: hidden; }
-.list-sash { height: 6px; margin: 0 6px; cursor: row-resize; position: relative; flex: none; }
-.list-sash::after { content: ''; position: absolute; left: 40%; right: 40%; top: 2px; height: 2px; border-radius: 1px; background: var(--border-strong); opacity: 0.6; }
-.list-sash:hover::after, body.sash-dragging .list-sash::after { background: var(--accent); opacity: 1; left: 0; right: 0; }
+/* redimensionar agarrando el borde inferior del apartado (el Grafo, el superior): sin barra propia, solo se
+   ilumina el borde al pasar por encima */
+.list-sash { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: row-resize; z-index: 3; }
+.list-sash.top { top: 0; bottom: auto; }
+.list-sash::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); opacity: 0; transition: opacity 0.12s; }
+.list-sash.top::after { top: 0; bottom: auto; }
+.list-sash:hover::after { opacity: 0.8; transition-delay: 0.15s; }
+body.sash-dragging .list-sash:active::after { opacity: 1; }
 body.sash-dragging { cursor: row-resize; user-select: none; }
 .git-body > .section.sec-changes { margin-top: 0; }
 
@@ -5332,17 +5337,27 @@ body.sash-dragging { cursor: row-resize; user-select: none; }
 /* Seleccionados: cada repo con su cabecera siempre visible, plegable, y sus ficheros con alto propio */
 .picked-fold { width: 16px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; padding: 0; color: var(--text-3); cursor: pointer; border-radius: 3px; }
 button.picked-fold:hover { color: var(--text-1); background: var(--bg-hover, rgba(255,255,255,0.06)); }
-.picked-repo > .picked-files { margin-top: 2px; }
 
 /* Panel Git sin scroll general: cada apartado se desplaza por dentro. Cada lista pide el alto que le diste y, si
    no cabe todo, todas ceden en proporción (nunca por debajo de unas filas). Cabeceras y caja de commit, fijas. */
 .panel-body.git-body { overflow: hidden; }
 .git-body > .section.sec-repos, .git-body > .section.sec-picked, .git-body > .section.sec-staged,
 .git-body > .section.sec-changes, .git-body > .section.graph { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow: hidden; }
-.git-body > .section > .section-header, .git-body > .section > .list-sash { flex: none; }
+.git-body > .section { position: relative; }
+.git-body > .section > .section-header { flex: none; }
 .git-body > .section > .list-scroll, .git-body > .section > .picked-list, .git-body > .section > .graph-scroll { flex: 0 1 auto; min-height: 56px; }
 /* Seleccionados: si hay muchos repos, el apartado se desplaza y dentro cada repo desplaza sus ficheros */
 .git-body > .section > .picked-list { overflow-y: auto; overflow-x: hidden; }
-.picked-repo > .picked-files { flex: none; }
+.picked-repo > .picked-files { margin-top: 2px; }
+/* al desplazar Seleccionados, la cabecera del repo que estás viendo se queda arriba */
+.picked-list .picked-head { position: sticky; top: 0; z-index: 2; }
+.picked-list .picked-repo { padding-bottom: 4px; }
+/* listas cortadas: el borde por donde siguen se difumina */
+.git-body .fade-b:not(.fade-t) { -webkit-mask-image: linear-gradient(to top, transparent 0, #000 22px); mask-image: linear-gradient(to top, transparent 0, #000 22px); }
+.git-body .fade-t:not(.fade-b) { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
+.git-body .fade-t.fade-b { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%); }
 /* Grafo pegado al fondo: plegado es solo su cabecera; abierto, el alto que le des con el tirador de encima */
 .git-body > .section.graph { margin-top: auto; }
+/* en Seleccionados la cabecera fija ya dice dónde estás: solo se difumina el borde de abajo */
+.git-body .picked-list.fade-t:not(.fade-b) { -webkit-mask-image: none; mask-image: none; }
+.git-body .picked-list.fade-t.fade-b { -webkit-mask-image: linear-gradient(to top, transparent 0, #000 22px); mask-image: linear-gradient(to top, transparent 0, #000 22px); }
