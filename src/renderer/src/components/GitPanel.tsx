@@ -519,7 +519,7 @@ function PickedRepo({ path, current, picked, onUnpick }: { path: string; current
 // Alto máximo de cada lista del panel (Repositorios, Seleccionados, Preparados, Pendientes). Es de la app, no del
 // proyecto. Una lista corta ocupa solo lo suyo (nunca deja hueco); una larga se queda en su alto y se desplaza dentro.
 const HEIGHTS_KEY = 'ambidex.gitHeights'
-const DEFAULT_HEIGHTS: Record<string, number> = { repos: 220, picked: 380, staged: 160, changes: 260 }
+const DEFAULT_HEIGHTS: Record<string, number> = { repos: 220, picked: 380, staged: 160, changes: 260, graph: 320 }
 const MIN_LIST = 52
 function useHeights() {
   const [heights, setHeights] = useState<Record<string, number>>(() => {
@@ -543,14 +543,15 @@ function useHeights() {
 }
 
 // Tirador bajo una lista: arrastrar cambia su alto; doble clic lo devuelve al de siempre
-function Sash({ target, onResize, onReset }: { target: React.RefObject<HTMLDivElement | null>; onResize: (px: number) => void; onReset: () => void }) {
+// up: el tirador está encima de la lista (Grafo, pegado abajo), así que subir la agranda
+function Sash({ target, onResize, onReset, up: above }: { target: React.RefObject<HTMLDivElement | null>; onResize: (px: number) => void; onReset: () => void; up?: boolean }) {
   const down = (e: React.PointerEvent) => {
     const el = target.current
     if (!el || e.button !== 0) return
     e.preventDefault()
     const y0 = e.clientY
     const h0 = el.getBoundingClientRect().height
-    const move = (ev: PointerEvent) => onResize(Math.max(MIN_LIST, Math.round(h0 + ev.clientY - y0)))
+    const move = (ev: PointerEvent) => onResize(Math.max(MIN_LIST, Math.round(h0 + (above ? y0 - ev.clientY : ev.clientY - y0))))
     const up = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
@@ -617,7 +618,8 @@ export function GitPanel() {
   const pickedRef = useRef<HTMLDivElement>(null)
   const stagedRef = useRef<HTMLDivElement>(null)
   const changesRef = useRef<HTMLDivElement>(null)
-  const sash = (k: string, ref: React.RefObject<HTMLDivElement | null>) => <Sash target={ref} onResize={(px) => setHeight(k, px)} onReset={() => setHeight(k, DEFAULT_HEIGHTS[k])} />
+  const sash = (k: string, ref: React.RefObject<HTMLDivElement | null>, up?: boolean) => <Sash target={ref} up={up} onResize={(px) => setHeight(k, px)} onReset={() => setHeight(k, DEFAULT_HEIGHTS[k])} />
+  const graphRef = useRef<HTMLDivElement>(null)
   const msgRef = useRef<HTMLTextAreaElement>(null)
   const messageRef = useRef(message)
   messageRef.current = message
@@ -1027,11 +1029,13 @@ export function GitPanel() {
               </div>{sash('changes', changesRef)}</>}
             </div>}
 
-            <div className={`section fill graph ${collapsed.graph ? 'folded' : ''}`}>
+            {/* el Grafo va pegado abajo; abierto, se le cambia el alto con el tirador de encima */}
+            <div className={`section graph ${collapsed.graph ? 'folded' : ''}`}>
+              {!collapsed.graph && sash('graph', graphRef, true)}
               <div className="section-header" onClick={() => toggle('graph')}>
                 {collapsed.graph ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.history size={12} className="section-icon" /> Grafo
               </div>
-              {!collapsed.graph && <div className="section-scroll flush"><HistoryList cwd={repo} embedded /></div>}
+              {!collapsed.graph && <div ref={graphRef} className="section-scroll flush graph-scroll" style={{ height: heights.graph }}><HistoryList cwd={repo} embedded /></div>}
             </div>
             <Worktrees cwd={repo} />
           </>

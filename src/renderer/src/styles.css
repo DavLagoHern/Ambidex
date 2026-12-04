@@ -5326,3 +5326,7 @@ body.sash-dragging { cursor: row-resize; user-select: none; }
 .git-body > .section.sec-changes { margin-top: 0; }
 
 .switch:disabled { opacity: 0.4; cursor: default; }
+
+/* Grafo pegado al fondo del panel: plegado es solo su cabecera; abierto tiene el alto que le des (y cede si no cabe) */
+.git-body > .section.graph { margin-top: auto; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.git-body > .section.graph > .graph-scroll { flex: 0 1 auto; min-height: 120px; }
