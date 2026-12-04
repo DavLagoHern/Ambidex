@@ -438,6 +438,79 @@ function PRDialog({ cwd, branch, onClose }: { cwd: string; branch: string; onClo
   )
 }
 
+// Un repositorio marcado, como en VS Code: su propio mensaje de commit, su botón y sus cambios debajo
+function PickedRepo({ path, onUnpick }: { path: string; onUnpick: () => void }) {
+  const ps = usePS()
+  const st = useStore((s) => s.repoStatus[path])
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+  const files = st?.files ?? []
+  const staged = files.filter((f) => f.staged)
+  const unstaged = files.filter((f) => f.unstaged && !f.conflicted)
+  const act = async (label: string, fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(label)
+    await attempt(fn, ok)
+    setBusy(null)
+    ps.refreshGit()
+  }
+  const action = st ? gitPrimaryAction(st, message, false) : 'commit'
+  const commit = async () => {
+    if (!message.trim()) return toast('Escribe un mensaje de commit', 'error')
+    if (!staged.length && unstaged.length) await api.git.stage(path, unstaged.map((f) => f.path))
+    await act('commit', async () => (await api.git.commit(path, message, false), setMessage('')), 'Commit creado')
+  }
+  const main = () => (action === 'pull' ? act('pull', () => api.git.pull(path), 'Pull completado') : action === 'push' ? act('push', () => api.git.push(path), 'Push completado') : commit())
+  return (
+    <div className="picked-repo">
+      <div className="picked-head" onClick={() => ps.setRepo(path)} title={path}>
+        <Icon.git size={12} />
+        <span className="repo-name ellipsis">{basename(path)}</span>
+        <span className="repo-branch ellipsis">
+          <Icon.branch size={11} /> {st?.branch ?? '—'}
+          {files.length > 0 && '*'}
+        </span>
+        {(st?.ahead ?? 0) > 0 && <span className="repo-badge unpushed">{st!.ahead}↑</span>}
+        {(st?.behind ?? 0) > 0 && <span className="repo-badge behind">{st!.behind}↓</span>}
+        <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
+          <Icon.minus size={12} />
+        </button>
+      </div>
+      <div className="commit-box">
+        <textarea
+          className="input"
+          rows={1}
+          placeholder={`Mensaje (⌘↵ para commit en "${st?.branch ?? ''}")`}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && commit()}
+        />
+        <div className="commit-actions">
+          <button className="btn primary" disabled={!!busy || (action === 'commit' && !files.length)} onClick={main}>
+            {action === 'pull' ? <Icon.down size={13} /> : action === 'push' ? <Icon.up size={13} /> : <Icon.check size={13} />}
+            {action === 'pull' ? `Pull · ${st?.behind}` : action === 'push' ? `Push · ${st?.ahead}` : busy === 'commit' ? 'Commit…' : staged.length ? 'Commit' : 'Commit todo'}
+          </button>
+        </div>
+      </div>
+      {staged.map((f) => (
+        <FileRow key={'ps' + f.path} f={f} cwd={path} staged onOpen={() => ps.openDiff(path, f.path, 'staged')} onUnstage={() => act('unstage', () => api.git.unstage(path, [f.path]))} />
+      ))}
+      {unstaged.map((f) => (
+        <FileRow
+          key={'pu' + f.path}
+          f={f}
+          cwd={path}
+          staged={false}
+          onOpen={() => (f.untracked ? ps.openFile(`${path}/${f.path}`) : ps.openDiff(path, f.path, 'unstaged'))}
+          onStage={() => act('stage', () => api.git.stage(path, [f.path]))}
+          onDiscard={async () => {
+            if (await confirmAsync(`¿Descartar los cambios en ${f.path}?`, 'No se puede deshacer.', true)) act('discard', () => api.git.discard(path, [{ path: f.path, untracked: f.untracked }]))
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
 // cabecera (30px + 1px de borde) y hasta 3 filas de 26px: la sección encoge hasta ahí y el resto se desplaza dentro
 const sectionMin = (rows: number): number => 31 + Math.min(rows, 3) * 26
 
@@ -691,41 +764,10 @@ export function GitPanel() {
             </div>
             {!collapsed.picked && (
               <div className="section-scroll picked-scroll">
-                {pickedList.map((r) => {
-                  const files = statuses[r]?.files ?? []
-                  const st = statuses[r]
-                  return (
-                    <div key={r} className="picked-repo">
-                      <div className="picked-head" onClick={() => ps.setRepo(r)} title={r}>
-                        <Icon.git size={12} />
-                        <span className="repo-name ellipsis">{basename(r)}</span>
-                        <span className="repo-branch ellipsis">{st?.branch ?? '—'}</span>
-                        {files.length > 0 && <span className="repo-badge changes">{files.length}</span>}
-                        {(st?.ahead ?? 0) > 0 && <span className="repo-badge unpushed">{st!.ahead}↑</span>}
-                        <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), pick(r))}>
-                          <Icon.minus size={12} />
-                        </button>
-                      </div>
-                      {files.length === 0 && <div className="muted small picked-empty">Sin cambios</div>}
-                      {files.filter((f) => f.staged).map((f) => (
-                        <FileRow key={'ps' + f.path} f={f} cwd={r} staged onOpen={() => ps.openDiff(r, f.path, 'staged')} onUnstage={() => run('unstage', () => api.git.unstage(r, [f.path]))} />
-                      ))}
-                      {files.filter((f) => f.unstaged && !f.conflicted).map((f) => (
-                        <FileRow
-                          key={'pu' + f.path}
-                          f={f}
-                          cwd={r}
-                          staged={false}
-                          onOpen={() => (f.untracked ? ps.openFile(`${r}/${f.path}`) : ps.openDiff(r, f.path, 'unstaged'))}
-                          onStage={() => run('stage', () => api.git.stage(r, [f.path]))}
-                          onDiscard={async () => {
-                            if (await confirmAsync(`¿Descartar los cambios en ${f.path}?`, 'No se puede deshacer.', true)) run('discard', () => api.git.discard(r, [{ path: f.path, untracked: f.untracked }]))
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )
-                })}
+                {pickedList.filter((r) => r !== repo).map((r) => (
+                  <PickedRepo key={r} path={r} onUnpick={() => pick(r)} />
+                ))}
+                {pickedList.length === 1 && pickedList[0] === repo && <div className="muted small picked-empty">Marca más repositorios con Ctrl/⌘+clic</div>}
               </div>
             )}
           </div>
