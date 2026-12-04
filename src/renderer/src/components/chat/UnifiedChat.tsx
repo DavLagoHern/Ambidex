@@ -13,6 +13,7 @@ import {
   useModelLabel, Working
 } from './parts'
 import { TeamCard } from './TeamCard'
+import { HistoryRail, PinHistoryButton, useHistoryPin } from './HistoryRail'
 
 interface Turn {
   kind: 'turn'
@@ -353,20 +354,42 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
   )
 }
 
-function ThreadHeader() {
-  const ps = usePS()
+// conversaciones con los dos, de la más reciente a la más antigua, y cuáles tienen agentes trabajando
+function useThreadList() {
   const threads = useStore((s) => s.threads)
   const sessions = useStore((s) => s.sessions)
   const orchs = useStore((s) => s.orchs)
-  const activeId = useStore((s) => s.activeThread)
-  const active = activeId ? threads[activeId] : undefined
-  const [open, setOpen] = useState(false)
   const list = Object.values(threads).sort((a, b) => b.updatedAt - a.updatedAt)
   const working = new Set(list.filter(t =>
     Object.values(t.sessions).some(id => id && sessions[id]?.running) ||
     Object.values(sessions).some(s => s.threadId === t.id && s.running) ||
     Object.values(orchs).some(o => o.threadId === t.id && ACTIVE_STATUSES.includes(o.status))
   ).map(t => t.id))
+  return { list, working }
+}
+
+function ThreadRail() {
+  const ps = usePS()
+  const activeId = useStore((s) => s.activeThread)
+  const { list, working } = useThreadList()
+  return (
+    <HistoryRail
+      label="Historial"
+      items={list.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt, running: working.has(t.id) }))}
+      activeId={activeId ?? undefined}
+      onNew={() => ps.newThread()}
+      onPick={(id) => ps.focusThread(id)}
+    />
+  )
+}
+
+function ThreadHeader() {
+  const ps = usePS()
+  const threads = useStore((s) => s.threads)
+  const activeId = useStore((s) => s.activeThread)
+  const active = activeId ? threads[activeId] : undefined
+  const [open, setOpen] = useState(false)
+  const { list, working } = useThreadList()
   return (
     <div className="session-header">
       <span className="duo-mini">
@@ -385,6 +408,7 @@ function ThreadHeader() {
               <span>
                 <Icon.plus size={13} /> Nueva conversación
               </span>
+              <PinHistoryButton onDone={() => setOpen(false)} />
             </div>
             {list.length > 0 && <div className="menu-sep">Conversaciones con los dos</div>}
             <div className="menu-scroll">
@@ -475,7 +499,10 @@ export function UnifiedChat() {
     else window.dispatchEvent(new CustomEvent('focus-composer', { detail: 'auto' }))
   }
 
+  const [pinned] = useHistoryPin()
   return (
+    <div className={pinned ? 'chat-with-history' : 'chat-history-off'}>
+      {pinned && <ThreadRail />}
     <div className="agent-col unified">
       <ThreadHeader />
       {timeline.length === 0 && pending.length === 0 ? (
@@ -497,6 +524,7 @@ export function UnifiedChat() {
       )}
       <QueueList items={myQueue} />
       <UnifiedComposer threadId={threadId} />
+    </div>
     </div>
   )
 }

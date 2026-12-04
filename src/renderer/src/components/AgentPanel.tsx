@@ -9,6 +9,7 @@ import {
 } from './chat/parts'
 import { UnifiedChat } from './chat/UnifiedChat'
 import { AgentLogo, Icon } from './Icons'
+import { HistoryRail, PinHistoryButton, useHistoryPin } from './chat/HistoryRail'
 
 const SUGGESTIONS = [
   'Explícame la arquitectura de este proyecto',
@@ -128,6 +129,7 @@ function SessionHeader({ agent, session, compact }: { agent: AgentId; session?: 
               <span>
                 <Icon.plus size={13} /> Nueva conversación
               </span>
+              <PinHistoryButton onDone={() => setOpen(false)} />
             </div>
             {list.length > 0 && <div className="menu-sep">Historial con {AGENT_NAMES[agent]}</div>}
             <div className="menu-scroll">
@@ -252,12 +254,31 @@ function AgentColumn({ agent, compact, composer = true }: { agent: AgentId; comp
   const session = useStore((s) => s.sessions[s.active[agent] ?? ''])
   const queue = useStore((s) => s.queue)
   const mine = useMemo(() => (session ? queue.filter((q) => q.sessionId === session.id && !q.threadId) : []), [queue, session?.id])
-  return (
+  const col = (
     <div className={`agent-col agent-${agent}`}>
       <SessionHeader agent={agent} session={session} compact={compact} />
       <ChatView session={session} agent={agent} />
       <QueueList items={mine} />
       {composer && <Composer agent={agent} compact={compact} />}
+    </div>
+  )
+  return compact ? col : <WithHistory agent={agent} activeId={session?.id}>{col}</WithHistory>
+}
+
+// Con el historial fijado, columna estrecha a la izquierda del chat (en «lado a lado» no: no caben dos)
+function WithHistory({ agent, activeId, children }: { agent: AgentId; activeId?: string; children: ReactNode }) {
+  const ps = usePS()
+  const [pinned] = useHistoryPin()
+  const sessions = useStore((s) => s.sessions)
+  if (!pinned) return <>{children}</>
+  const list = Object.values(sessions)
+    .filter((s) => s.agent === agent && !s.threadId && !s.orchestrationId)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt, running: s.running, badge: s.worktree?.branch }))
+  return (
+    <div className="chat-with-history">
+      <HistoryRail label="Historial" items={list} activeId={activeId} onNew={() => ps.newSession(agent)} onPick={(id) => ps.focusSession(id)} />
+      {children}
     </div>
   )
 }

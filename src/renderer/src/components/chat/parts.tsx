@@ -251,8 +251,40 @@ export function SentImages({ paths }: { paths?: string[] }) {
   )
 }
 
-export const Item = memo(function Item({ item, session }: { item: ChatItem; session: SessionView }) {
+// Ficheros que tocó el turno: una línea discreta debajo de la respuesta; al desplegarla, cada fichero abre su diff
+function FilesCard({ files, session }: { files: Extract<ChatItem, { type: 'files' }>['files']; session: SessionView }) {
   const ps = usePS()
+  const [open, setOpen] = useState(false)
+  const n = files.length
+  return (
+    <div className={`files-card ${open ? 'open' : ''}`}>
+      <button className="files-card-head" onClick={() => setOpen(!open)} title={open ? 'Ocultar ficheros' : 'Ver los ficheros modificados'}>
+        {open ? <Icon.chevronDown size={11} /> : <Icon.chevronRight size={11} />}
+        <Icon.fileEdit size={11} />
+        <span className="files-card-count">{n} fichero{n === 1 ? '' : 's'} modificado{n === 1 ? '' : 's'}</span>
+        {!open && <span className="files-card-names ellipsis">{files.map((f) => basename(f.path)).join(' · ')}</span>}
+      </button>
+      {open && files.map((f) => {
+        const repo = ps.repoFor(f.path)
+        return (
+          <div key={f.path} className="file-row" onClick={() => ps.openDiff(repo, relPath(repo, f.path), 'head')} title="Ver diff respecto a HEAD">
+            <span className="file-name ellipsis">
+              {basename(f.path)} <span className="muted small">{relPath(session.cwd, f.path)}</span>
+            </span>
+            <span className="row-actions">
+              <button className="icon-btn" title="Abrir fichero" onClick={(e) => (e.stopPropagation(), ps.openFile(f.path))}>
+                <Icon.file size={12} />
+              </button>
+            </span>
+            <span className="files-card-change">{f.change}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export const Item = memo(function Item({ item, session }: { item: ChatItem; session: SessionView }) {
   switch (item.type) {
     case 'user':
       return (
@@ -279,29 +311,7 @@ export const Item = memo(function Item({ item, session }: { item: ChatItem; sess
     case 'tool':
       return <ToolRow item={item} cwd={session.cwd} sessionId={session.id} />
     case 'files':
-      return (
-        <div className="files-card">
-          <div className="files-card-head">
-            <Icon.fileEdit size={13} /> {item.files.length} fichero{item.files.length === 1 ? '' : 's'} modificado{item.files.length === 1 ? '' : 's'}
-          </div>
-          {item.files.map((f) => {
-            const repo = ps.repoFor(f.path)
-            return (
-              <div key={f.path} className="file-row" onClick={() => ps.openDiff(repo, relPath(repo, f.path), 'head')} title="Ver diff respecto a HEAD">
-                <span className="file-name ellipsis">
-                  {basename(f.path)} <span className="muted small">{relPath(session.cwd, f.path)}</span>
-                </span>
-                <span className="row-actions">
-                  <button className="icon-btn" title="Abrir fichero" onClick={(e) => (e.stopPropagation(), ps.openFile(f.path))}>
-                    <Icon.file size={12} />
-                  </button>
-                </span>
-                <span className="badge">{f.change}</span>
-              </div>
-            )
-          })}
-        </div>
-      )
+      return <FilesCard files={item.files} session={session} />
     case 'todo':
       return (
         <div className="todo">

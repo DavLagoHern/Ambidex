@@ -39,6 +39,13 @@ export function collapseTurn(items: ChatItem[], done: boolean): TurnEntry[] {
       group.steps.push(it)
     } else out.push({ kind: 'item', item: it })
   }
-  return out
+  // la respuesta va primero; la lista de ficheros tocados, justo detrás (es un detalle, no el mensaje)
+  const at = out.findIndex((e) => e.kind === 'item' && e.item === final)
+  if (at < 0) return out
+  const files = out.filter((e, i) => i < at && e.kind === 'item' && e.item.type === 'files')
+  if (!files.length) return out
+  const rest = out.filter((e) => !files.includes(e))
+  rest.splice(rest.indexOf(out[at]) + 1, 0, ...files)
+  return rest
 }
 

@@ -22,4 +22,9 @@ describe('plegado progresivo del turno', () => {
     expect(entries[0]).toMatchObject({ steps: [{ id: 'a' }, { id: 't1' }, { id: 'b' }, { id: 't2' }] })
     expect(entries[2]).toMatchObject({ item: { id: 'final' } })
   })
+  it('al acabar pone la lista de ficheros modificados detrás de la respuesta', () => {
+    const files: ChatItem = { id: 'files', type: 'files', files: [{ path: '/r/a.ts', change: 'M' }] } as ChatItem
+    const entries = collapseTurn([tool('t1'), files, text('final')], true)
+    expect(entries.map(e => (e.kind === 'item' ? e.item.id : 'steps'))).toEqual(['steps', 'final', 'files'])
+  })
 })
