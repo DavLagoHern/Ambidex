@@ -439,7 +439,7 @@ function PRDialog({ cwd, branch, onClose }: { cwd: string; branch: string; onClo
 }
 
 // Un repositorio marcado, como en VS Code: su propio mensaje de commit, su botón y sus cambios debajo
-function PickedRepo({ path, onUnpick }: { path: string; onUnpick: () => void }) {
+function PickedRepo({ path, current, picked, onUnpick }: { path: string; current: boolean; picked: boolean; onUnpick: () => void }) {
   const ps = usePS()
   const st = useStore((s) => s.repoStatus[path])
   const [message, setMessage] = useState('')
@@ -461,7 +461,7 @@ function PickedRepo({ path, onUnpick }: { path: string; onUnpick: () => void }) 
   }
   const main = () => (action === 'pull' ? act('pull', () => api.git.pull(path), 'Pull completado') : action === 'push' ? act('push', () => api.git.push(path), 'Push completado') : commit())
   return (
-    <div className="picked-repo">
+    <div className={`picked-repo ${current ? 'current' : ''}`}>
       <div className="picked-head" onClick={() => ps.setRepo(path)} title={path}>
         <Icon.git size={12} />
         <span className="repo-name ellipsis">{basename(path)}</span>
@@ -471,9 +471,11 @@ function PickedRepo({ path, onUnpick }: { path: string; onUnpick: () => void }) 
         </span>
         {(st?.ahead ?? 0) > 0 && <span className="repo-badge unpushed">{st!.ahead}↑</span>}
         {(st?.behind ?? 0) > 0 && <span className="repo-badge behind">{st!.behind}↓</span>}
-        <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
-          <Icon.minus size={12} />
-        </button>
+        {picked && (
+          <button className="icon-btn" title="Quitar de la selección" onClick={(e) => (e.stopPropagation(), onUnpick())}>
+            <Icon.minus size={12} />
+          </button>
+        )}
       </div>
       <div className="commit-box">
         <textarea
@@ -560,6 +562,9 @@ export function GitPanel() {
   }
   const dirtyCount = repos.filter((r) => (statuses[r]?.files.length ?? 0) > 0).length
   const pickedList = repos.filter((r) => picked.has(r))
+  // con una selección hecha, el repositorio activo se trabaja dentro de la misma lista (no en un bloque aparte)
+  const multi = pickedList.length > 0
+  const shownList = multi ? repos.filter((r) => picked.has(r) || r === repo) : []
   const msgRef = useRef<HTMLTextAreaElement>(null)
   const messageRef = useRef(message)
   messageRef.current = message
@@ -756,18 +761,17 @@ export function GitPanel() {
           )}
         </div>
 
-        {pickedList.length > 0 && (
+        {multi && (
           <div className="section sec-picked">
             <div className="section-header" onClick={() => toggle('picked')}>
               {collapsed.picked ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.fileEdit size={12} className="section-icon" /> Seleccionados
-              <span className="count">{pickedList.length}</span>
+              <span className="count">{shownList.length}</span>
             </div>
             {!collapsed.picked && (
               <div className="section-scroll picked-scroll">
-                {pickedList.filter((r) => r !== repo).map((r) => (
-                  <PickedRepo key={r} path={r} onUnpick={() => pick(r)} />
+                {shownList.map((r) => (
+                  <PickedRepo key={r} path={r} current={r === repo} picked={picked.has(r)} onUnpick={() => pick(r)} />
                 ))}
-                {pickedList.length === 1 && pickedList[0] === repo && <div className="muted small picked-empty">Marca más repositorios con Ctrl/⌘+clic</div>}
               </div>
             )}
           </div>
@@ -775,7 +779,7 @@ export function GitPanel() {
 
         {git?.isRepo && repo && (
           <>
-            <div className="section sec-commit">
+            {!multi && <div className="section sec-commit">
               <div className="section-header" style={{ cursor: 'default' }}>
                 <Icon.fileEdit size={12} className="section-icon" /> Cambios
                 <span className="count">{git.branch}</span>
@@ -856,7 +860,7 @@ export function GitPanel() {
                 </button>
               </div>
             </div>
-            </div>
+            </div>}
 
             {conflicts.length > 0 && (
               <div className="section">
@@ -899,7 +903,7 @@ export function GitPanel() {
             )}
 
             {spacerAt === 'top' && <div className="git-spacer" />}
-            {staged.length > 0 && (
+            {!multi && staged.length > 0 && (
               <div className={`section fill sec-staged ${collapsed.staged ? 'folded' : ''}`} style={collapsed.staged ? undefined : { minHeight: sectionMin(staged.length) }}>
                 <div className="section-header" onClick={() => toggle('staged')}>
                   {collapsed.staged ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.check size={12} className="section-icon" /> Preparados
@@ -925,7 +929,7 @@ export function GitPanel() {
               </div>
             )}
             {spacerAt === 'staged' && <div className="git-spacer" />}
-            <div className={`section fill sec-changes ${collapsed.changes || !unstaged.length ? 'folded' : ''}`} style={collapsed.changes || !unstaged.length ? undefined : { minHeight: sectionMin(unstaged.length) }}>
+            {!multi && <div className={`section fill sec-changes ${collapsed.changes || !unstaged.length ? 'folded' : ''}`} style={collapsed.changes || !unstaged.length ? undefined : { minHeight: sectionMin(unstaged.length) }}>
               <div className="section-header" onClick={() => toggle('changes')}>
                 {collapsed.changes || !unstaged.length ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.fileEdit size={12} className="section-icon" /> Pendientes
                 <span className="count">{unstaged.length}</span>
@@ -963,7 +967,7 @@ export function GitPanel() {
                   />
                 ))}
               </div>}
-            </div>
+            </div>}
 
             {spacerAt === 'changes' && <div className="git-spacer" />}
             <div className={`section fill graph ${collapsed.graph ? 'folded' : ''}`}>
