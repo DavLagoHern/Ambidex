@@ -69,8 +69,9 @@
   --radius-lg: 11px;
   --mono: 'SF Mono', ui-monospace, Menlo, monospace;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* ancho máximo del chat (mensajes, compositor y cola): aprovecha la ventana sin líneas kilométricas */
-  --chat-w: 1040px;
+  /* ancho máximo del chat (mensajes, compositor y cola): centrado, 1040px como mínimo y, en ventanas anchas,
+     el 82% del panel (hasta 1600px) para no dejar media pantalla vacía */
+  --chat-w: min(max(1040px, 82%), 1600px);
 }
 
 /* ============ base ============ */
@@ -2374,24 +2375,42 @@ button.sb-item:hover {
   border-left: 3px solid var(--border-strong);
   color: var(--text-2);
 }
+/* tablas: borde redondeado, cabecera fija de color, filas alternas y palabras enteras (el mensaje parte palabras
+   largas con break-word, y en una tabla eso dejaba columnas de una sílaba: «Settle/ment»). Si no cabe, scroll lateral */
 .md-table {
   overflow-x: auto;
-  margin: 0 0 9px;
+  margin: 4px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
 .md table {
   border-collapse: collapse;
-  font-size: 12px;
+  min-width: 100%;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 .md th,
 .md td {
-  border: 1px solid var(--border);
-  padding: 4px 9px;
+  padding: 7px 12px;
   text-align: left;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: normal;
+  border-bottom: 1px solid var(--border);
 }
+.md td + td,
+.md th + th { border-left: 1px solid var(--border); }
+.md tr:last-child > td { border-bottom: 0; }
 .md th {
   background: var(--bg-panel);
+  color: var(--text-2);
   font-weight: 600;
+  white-space: nowrap;
 }
+.md tbody tr:nth-child(odd):not(:first-child) > td { background: color-mix(in srgb, var(--bg-panel) 45%, transparent); }
+/* la primera columna suele ser el nombre de la fila: en negrita y sin cortar palabras */
+.md td { min-width: 12ch; }
+.md td:first-child { font-weight: 600; min-width: 10ch; }
 .md-code {
   margin: 0 0 10px;
   border: 1px solid var(--border);
