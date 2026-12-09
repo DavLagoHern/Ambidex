@@ -1,5 +1,5 @@
 import { resolve } from 'path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Dispatcher } from '../src/main/agents/dispatcher'
 import { SessionService } from '../src/main/agents/service'
 import { claudeAdapter } from '../src/main/agents/claude'
@@ -35,16 +35,18 @@ describe('subagentes integrados con el servicio y SQLite', () => {
     expect(store.messages(session.id).filter(i => i.type === 'usage')).toHaveLength(1)
     expect(store.messages(session.id).filter(i => i.type === 'user')).toHaveLength(1)
   })
-  it.each(['claude', 'codex'] as const)('%s permite conversar con el principal con dos hijos activos, sin Jev ni cola', async agent => {
+  it.each(['claude', 'codex'] as const)('%s permite conversar con el principal con dos hijos activos, sin enrutado ni cola', async agent => {
     const { service, store, session, idle, thread, project } = setup(agent, 'multi-steer')
-    const dispatcher = new Dispatcher({ store, service, push: () => {}, settings: () => store.getSettings(), available: () => true,
-      jev: { classify: async () => { throw new Error('No debe pasar por Jev') } } })
+    store.saveSettings({ routerMode: 'ai' })
+    const aiRoute = vi.fn()
+    const dispatcher = new Dispatcher({ store, service, push: () => {}, settings: () => store.getSettings(), available: () => true, aiRoute })
     const { done } = service.send(session.id, 'Delega en dos agentes')
     await waitFor(() => subagentsForTurn(store.messages(session.id)).length === 2)
     expect(service.hasActiveSubagents(session.id)).toBe(true)
     const response = await dispatcher.sendThread(thread.id, '¿Cómo vas?')
     expect(response).toMatchObject({ steered: true, sessionId: session.id, decision: { agent } })
     expect(store.listQueue(project.id)).toEqual([])
+    expect(aiRoute).not.toHaveBeenCalled()
     expect(service.isRunning(session.id)).toBe(true)
     expect(idle).toEqual([])
     expect((await done).status).toBe('completed')

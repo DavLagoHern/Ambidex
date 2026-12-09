@@ -3,7 +3,7 @@ import { createHash } from 'crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { createServer, Server } from 'http'
 import { join } from 'path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { JevStatus } from '../src/shared/types'
 import { DEFAULT_ROUTE_PREFS } from '../src/shared/types'
 import { decideRoute, RouteContext } from '../src/shared/router'
@@ -31,6 +31,7 @@ setTimeout(() => {
       const j = JSON.parse(body)
       log(j)
       const msg = String(j.state.message)
+      if (msg === 'simular bloqueo') return
       const answers = {}
       for (const [id, q] of Object.entries(j.questions)) {
         if (q.type === 'noul') answers[id] = { type: 'noul', noul: /^(s[ií]|vale|y ahora)/i.test(msg) ? 0.91 : 0.07 }
@@ -152,6 +153,8 @@ describe('Jev (modelo local del enrutado)', () => {
     expect(lines[2].state).toEqual({ message: 'Refactoriza la arquitectura de pagos' })
     expect(Object.keys(lines[2].questions.difficulty.criteria)).toEqual(['hard', 'easy'])
     expect(await jev.test('cambia el color del botón')).toMatchObject({ tier: 'easy' })
+    expect(jev.status().state).toBe('stopped')
+    expect(existsSync(join(dir, 'jev.pid'))).toBe(false)
 
     // tus tipos de tarea y tus criterios de dificultad (Ajustes) son lo que lee Jev
     const mine = { debug: 'arreglar algo que falla', 'c-pagos': 'cualquier cosa de pagos, Stripe o facturación' }
@@ -206,14 +209,28 @@ describe('Jev (modelo local del enrutado)', () => {
     expect(isAlive(pid)).toBe(false)
   }, 30_000)
 
-  it('si Jev no contesta a tiempo, deciden las reglas y el mensaje no espera', async () => {
+  it('detiene el proceso si se agota el plazo de una consulta', async () => {
+    const dir = tmpDir('ambidex-jev-timeout-')
+    const jev = make(dir)
+    await jev.install()
+    await jev.ensure()
+    const pid = Number(readFileSync(join(dir, 'jev.pid'), 'utf8'))
+    try {
+      await expect(jev.classify('simular bloqueo', {}, 150, 150)).rejects.toThrow()
+      expect(jev.status().state).toBe('stopped')
+      await new Promise(resolve => setTimeout(resolve, 150))
+      expect(isAlive(pid)).toBe(false)
+    } finally { await jev.stop() }
+  })
+
+  it('una configuración antigua con Jev pasa al enrutado local', async () => {
     const store = memoryStore()
     store.saveSettings({ routerMode: 'jev' })
-    const hang = { classify: () => new Promise<never>(() => {}) }
-    const dispatcher = new Dispatcher({ store, service: {} as never, push: () => {}, settings: () => store.getSettings(), available: () => true, jev: hang })
-    const t0 = Date.now()
+    expect(store.getSettings().routerMode).toBe('rules')
+    const aiRoute = vi.fn()
+    const dispatcher = new Dispatcher({ store, service: {} as never, push: () => {}, settings: () => store.getSettings(), available: () => true, aiRoute })
     const d = await dispatcher.preview(null, 'Configura el script de deploy con docker')
-    expect(Date.now() - t0).toBeLessThan(2000)
+    expect(aiRoute).not.toHaveBeenCalled()
     expect(d).toMatchObject({ agent: 'codex', method: 'rules', category: 'terminal' })
   })
 })

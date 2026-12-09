@@ -61,6 +61,7 @@ const KEYWORDS: Record<BuiltinCategory, RegExp> = {
 
 const FOLLOW_UP = /^(y\s|también|tambien|ahora\s|vale|ok\b|okay|perfecto|genial|sigue|continúa|continua|hazlo|haz\s+eso|eso\b|lo\s+mismo|otra\s+vez|mejor\b|pero\s|and\s|also\s|now\s|continue|go\s+on|do\s+it|same|again)/i
 export const CONTINUATION_CONFIRMATION = /^(?:(?:s[ií]|vale|ok|perfecto|yes)[ ,]+)?(?:hazlo|adelante|sigue|do it|go ahead)[.! ]*$/i
+
 export const AGENT_REFERENCE = /\b(?:claude|codex|(?:el|al|la|a la) otr[oa]|the other)\b/i
 
 export function explicitDelegation(text: string, lastAgent?: AgentId): AgentId | undefined {
@@ -80,6 +81,16 @@ export function clearTaskCategory(text: string): BuiltinCategory | undefined {
   if (/^(?:el |the )?scroll\b[^.!?]*\b(?:panel|lista|modal|list|dialog)\b[^.!?]*\b(?:corr[ií]gelo|arr[eé]glalo|fix it)\b/i.test(t)) return 'frontend'
   if (/^(?:escribe|a[ñn]ade|crea|ejecuta|write|add|run)\s+(?:(?:los|las|unos?|unas?|the)\s+)?(?:tests?|pruebas)\b/i.test(t)) return 'tests'
   if (/^(?:revisa|review)\s+(?:(?:el|este|the|this)\s+)?diff\b/i.test(t)) return 'review'
+}
+
+// Solo se estima si hay una señal explícita de alcance. Las tareas dudosas conservan el razonamiento por defecto.
+export function localTaskTier(text: string): ModelTier | undefined {
+  const request = text.slice(0, 1000).trim().replace(/^@(claude|codex)\b\s*/i, '').replace(/^(?:ahora|por favor)[ ,]+/i, '')
+  if (/^(?:dise[ñn]a|planifica|prop[oó]n|design|plan)\b[^.!?]*\b(?:arquitectura|architecture)\b/i.test(request)
+    || /^(?:refactoriza|migra|refactor|migrate)\s+(?:todo|toda|all|the entire)\b/i.test(request)
+    || /^(?:investiga|diagnostica|depura|investigate|diagnose|debug)\b[^.!?]*\b(?:concurrencia|deadlock|interbloqueo|race condition|corrupci[oó]n de datos|data corruption)\b/i.test(request)) return 'hard'
+  if (clearTaskCategory(request) === 'explain'
+    || /^(?:cambia|retoca|ajusta|traduce|change|adjust|translate)\s+(?:(?:el|la|un|una|the|a)\s+)?(?:texto|t[ií]tulo|color|margen|bot[oó]n|copy|text|title|colou?r|margin|button)(?=\s|[.!?]|$)/i.test(request)) return 'easy'
 }
 
 export function classify(text: string): { category?: RouteCategory; scores: Partial<Record<RouteCategory, number>> } {
@@ -202,6 +213,7 @@ const labelOf = (ctx: RouteContext, c: RouteCategory) => ctx.labels?.[c] ?? CATE
 // Las preferencias por tipo de tarea, la disponibilidad, los límites y la carga se aplican igual en los dos casos.
 // Solo solicitudes de manejar la interfaz; no confundir control de versiones o implementar la función.
 export function requestsComputerControl(text: string): boolean {
+  if (clearTaskCategory(text) === 'explain') return false
   const action = /\b(control(?:a|ar|es)?|maneja(?:r)?|usa|usar|utiliza(?:r)?|abre|abrir|haz clic|pulsa|pincha|mueve el rat[oó]n|escribe en|interact[uú]a|take control|control|use|click|open|navigate)\b/i
   const target = /\b(ordenador|computadora|mac(?:book)?|escritorio|pantalla|rat[oó]n|teclado|ventana|aplicaci[oó]n|navegador|browser|desktop|computer|screen|mouse|keyboard|gui)\b/i
   return /\b(control remoto|control del ordenador|control de mi (?:mac|ordenador)|computer use|remote control)\b/i.test(text) || (action.test(text) && target.test(text))
@@ -230,7 +242,7 @@ export function decideRoute(text: string, ctx: RouteContext, cls?: Classificatio
   const explicitCategory = clearTaskCategory(t)
   const clear = explicitCategory && (!ctx.labels || Object.hasOwn(ctx.labels, explicitCategory)) && (!cls?.category || Object.hasOwn(CATEGORY_CRITERIA, cls.category))
   const category = (clear ? explicitCategory : undefined) ?? cls?.category ?? classify(t).category
-  const followUp = !!ctx.lastAgent && (CONTINUATION_CONFIRMATION.test(t) || (cls ? cls.followUp : FOLLOW_UP.test(t) || (!category && t.length < 80)))
+  const followUp = !!ctx.lastAgent && (CONTINUATION_CONFIRMATION.test(t) || (cls ? cls.followUp : (!explicitCategory && FOLLOW_UP.test(t)) || (!category && t.length < 80)))
   const method = cls?.category === category || followUp && cls?.followUp ? cls?.via ?? 'rules' : 'rules'
   const tag = cls?.category && cls.category === category ? ` · Jev${cls.confidence !== undefined ? ` ${Math.round(cls.confidence * 100)}%` : ''}` : ''
 
@@ -263,7 +275,7 @@ export function decideRoute(text: string, ctx: RouteContext, cls?: Classificatio
 }
 
 // Prompt para el enrutado con IA (modelo rápido, sin herramientas)
-export function aiRoutePrompt(text: string, ctx: RouteContext): string {
+export function aiRoutePrompt(text: string, ctx: RouteContext, previousRequest?: string): string {
   const prefs = (Object.entries(ctx.prefs) as [RouteCategory, AgentId | 'any'][])
     .filter(([c]) => !ctx.labels || c in ctx.labels)
     .map(([c, a]) => `- ${labelOf(ctx, c)}: ${a === 'any' ? 'cualquiera' : AGENT_NAMES[a]}`)
@@ -272,34 +284,11 @@ export function aiRoutePrompt(text: string, ctx: RouteContext): string {
 Decide cuál debe atender el mensaje del usuario. Preferencias del usuario por tipo de tarea:
 ${prefs}
 Estado: Claude ${ctx.busy.claude ? 'ocupado' : 'libre'}${ctx.usage.claude !== undefined ? ` (${ctx.usage.claude}% de uso)` : ''}; Codex ${ctx.busy.codex ? 'ocupado' : 'libre'}${ctx.usage.codex !== undefined ? ` (${ctx.usage.codex}% de uso)` : ''}.
-${ctx.lastAgent ? `El mensaje anterior lo atendió ${ctx.lastAgent}. Si es una continuación, mantén ese agente.` : ''}
+${ctx.lastAgent ? `El mensaje anterior lo atendió ${ctx.lastAgent}. Si es una continuación, mantén ese agente si está disponible.` : ''}
+Agentes disponibles: ${(['claude', 'codex'] as const).filter(a => ctx.available[a]).join(', ') || 'ninguno'}. Elige únicamente entre los disponibles.
+${previousRequest ? `Petición anterior del usuario: ${JSON.stringify(previousRequest.slice(0, 600))}` : ''}
 Indica también la dificultad: "hard" si pide arquitectura, errores difíciles, refactorizaciones grandes o cambios en muchos ficheros; "easy" si es una pregunta, una explicación o un cambio pequeño.
 Responde SOLO con JSON: {"agent":"claude"|"codex","difficulty":"hard"|"easy","reason":"motivo breve en español"}
-
-Mensaje:
-${text.slice(0, 4000)}`
-}
-
-
-// Análisis a fondo de a quién corresponde un mensaje (lo hace un modelo, sin palabras clave): quién debe EJECUTAR la tarea,
-// aunque el usuario hable de un agente con el otro («dile a Codex que…») o nombre a uno solo como tema.
-export function analyzeRoutePrompt(text: string, ctx: RouteContext, previousRequest?: string): string {
-  const prefs = (Object.entries(ctx.prefs) as [RouteCategory, AgentId | 'any'][])
-    .filter(([c]) => !ctx.labels || c in ctx.labels)
-    .map(([c, a]) => `- ${labelOf(ctx, c)}: ${a === 'any' ? 'cualquiera' : AGENT_NAMES[a]}`)
-    .join('\n')
-  return `Eres el enrutador de una app con dos agentes de programación: Claude Code ("claude") y Codex ("codex"). Analiza el mensaje con cuidado y decide QUÉ AGENTE DEBE EJECUTAR lo que pide.
-Reglas, por este orden:
-1. Si el usuario indica quién debe hacerlo (aunque se lo diga al otro: "dile a Codex que revise…", "que lo haga Claude", "pásaselo a Codex", "pídele a Claude…"), lo ejecuta ESE agente. Entiende la intención, no solo las palabras: si solo se nombra a un agente como tema ("explícame cómo funciona Codex", "compara Claude con Codex"), NO es una orden de delegar.
-2. Manejar el ordenador, la pantalla, el ratón o el navegador (control remoto, uso del ordenador) → Codex.
-3. Si es una continuación de lo anterior, mantén el mismo agente.
-4. Si no, usa las preferencias del usuario por tipo de tarea:
-${prefs}
-5. Con igualdad, el agente más libre y con más margen de uso.
-Estado: Claude ${ctx.busy.claude ? 'ocupado' : 'libre'}${ctx.usage.claude !== undefined ? ` (${ctx.usage.claude}% de uso)` : ''}; Codex ${ctx.busy.codex ? 'ocupado' : 'libre'}${ctx.usage.codex !== undefined ? ` (${ctx.usage.codex}% de uso)` : ''}.
-${ctx.lastAgent ? `El mensaje anterior lo atendió ${ctx.lastAgent}${previousRequest ? `, que había recibido: «${previousRequest.slice(0, 400)}»` : ''}.` : 'No hay mensaje anterior.'}
-Responde SOLO con JSON: {"agent":"claude"|"codex","delegated":true|false,"difficulty":"hard"|"easy","reason":"motivo breve en español"}
-"delegated" es true solo si el usuario eligió explícitamente al agente (regla 1 o 2).
 
 Mensaje:
 ${text.slice(0, 4000)}`

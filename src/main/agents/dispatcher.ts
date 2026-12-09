@@ -1,12 +1,11 @@
 import type { PushChannel, PushContract } from '@shared/ipc'
-import type { AgentId, AgentModel, ChatItem, ModelTier, QueuedMessage, RouteDecision, SessionMeta, Settings, ThreadMeta } from '@shared/types'
+import type { AgentId, AgentModel, ChatItem, QueuedMessage, RouteDecision, SessionMeta, Settings, ThreadMeta } from '@shared/types'
 import { AGENT_NAMES, DEFAULT_MODEL_POLICY, DEFAULT_ROUTE_PREFS } from '@shared/types'
 import { titleFromPrompt } from '@shared/chat'
 import { limitWindowState } from '@shared/types'
-import { AGENT_REFERENCE, CONTINUATION_CONFIRMATION, aiRoutePrompt, Classification, clearTaskCategory, decideRoute, difficultyCriteria, EFFORT_CONFIDENCE, EFFORT_NAMES, explicitDelegation, analyzeRoutePrompt, pickEffort, pickModel, weeklyHeadroom, LIGHT_MODEL_USAGE, requestsComputerControl, requestsImageGeneration, RouteContext, routeCategories, TIER_LABELS } from '@shared/router'
+import { aiRoutePrompt, Classification, decideRoute, EFFORT_CONFIDENCE, EFFORT_NAMES, explicitDelegation, localTaskTier, pickEffort, pickModel, weeklyHeadroom, LIGHT_MODEL_USAGE, requestsComputerControl, requestsImageGeneration, RouteContext, routeCategories, TIER_LABELS } from '@shared/router'
 import type { Store } from '../db/store'
 import type { SessionService } from './service'
-import { logger } from '../logger'
 
 const NEW_TITLE = 'Nueva conversación'
 
@@ -18,32 +17,11 @@ export interface DispatcherDeps {
   available: (agent: AgentId) => boolean
   // enrutado con IA: devuelve el texto de un modelo rápido
   aiRoute?: (prompt: string, cwd: string) => Promise<string>
-  // enrutado con Jev (modelo local de decisiones): tipo de tarea, si continúa la conversación y su dificultad
-  jev?: {
-    classify: (
-      text: string,
-      ctx: { previousAgent?: string; previousRequest?: string; difficulty?: boolean; categories?: Record<string, string>; difficultyCriteria?: Record<ModelTier, string> },
-      timeoutMs?: number,
-      budgetMs?: number
-    ) => Promise<Classification>
-  }
   // modelos que ofrece cada CLI instalado (para no elegir uno que no exista y para nombrarlo)
   models?: (agent: AgentId) => AgentModel[] | undefined
 }
 
-// Tiempo máximo que se espera a Jev; si no contesta (p. ej. arrancando), deciden las reglas y Jev sigue arrancando
-const JEV_BUDGET = { send: 3000, preview: 1200 }
-
 const pct = (x?: number) => (x === undefined ? '' : ` ${Math.round(x * 100)} %`)
-
-async function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([p.catch(() => undefined), new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms) })])
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 // modelo y razonamiento que el usuario fijó en el chat único antes de que existiera la conversación de ese agente
 type Pins = Partial<Record<AgentId, string>>
@@ -125,120 +103,47 @@ export class Dispatcher {
     return this.d.settings().modelPolicy ?? DEFAULT_MODEL_POLICY
   }
 
-  // Vista previa mientras el usuario escribe: con Jev si está activo (unas decenas de ms), si no por reglas
   async preview(threadId: string | null, text: string): Promise<RouteDecision> {
     const thread = threadId ? this.d.store.getThread(threadId) ?? undefined : undefined
-    const ctx = this.routeContext(thread)
-    if (this.hasDirectRoute(text, ctx)) return this.withModel(thread, decideRoute(text, ctx))
-    const cls = await this.understand(thread, text, ctx, JEV_BUDGET.preview, true)
-    return this.withModel(thread, decideRoute(text, ctx, cls), cls)
-  }
-
-  private hasDirectRoute(text: string, ctx: RouteContext): boolean {
-    const agent = explicitDelegation(text, ctx.lastAgent)
-    return requestsComputerControl(text) || (!!ctx.lastAgent && CONTINUATION_CONFIRMATION.test(text.trim())) || (!!agent && ctx.available[agent])
-  }
-
-  // `pickAgent`: hace falta saber a quién va (no lo ha elegido el usuario). La dificultad se pregunta siempre que
-  // el modelo dependa de ella, también si el agente lo eliges tú.
-  private async understand(thread: ThreadMeta | undefined, text: string, ctx: RouteContext, budget: number, pickAgent: boolean): Promise<Classification | undefined> {
-    const t = text.trim()
-    const mention = /^@(claude|codex)\b/i.test(t)
-    // la dificultad decide el modelo y el razonamiento: se pregunta si cualquiera de los dos es automático
-    const difficulty = this.policy().auto || this.autoEffort()
-    if (this.d.settings().routerMode !== 'jev' || !this.d.jev || !t || (!difficulty && (mention || !pickAgent))) return
-    const last = ctx.lastAgent && thread ? this.sessionOf(thread, ctx.lastAgent) : undefined
-    const previousRequest = last ? this.d.store.lastUserText(last.id) : undefined
-    const message = t.replace(/^@(claude|codex)\b\s*/i, '') || t
-    const s = this.d.settings()
-    const categories = Object.fromEntries(routeCategories(s).map((c) => [c.id, c.description.trim() || c.label]))
-    const t0 = Date.now()
-    const cls = await within(
-      this.d.jev.classify(message, { previousAgent: ctx.lastAgent && AGENT_NAMES[ctx.lastAgent], previousRequest, difficulty, categories, difficultyCriteria: difficultyCriteria(s) }, 4000, budget),
-      budget + 250
-    )
-    logger.info('router.understand', { ms: Date.now() - t0, budget, answered: cls !== undefined })
-    return cls
+    return this.withModel(thread, decideRoute(text, this.routeContext(thread)), { tier: localTaskTier(text) })
   }
 
   private async decide(thread: ThreadMeta, text: string, override?: AgentId, pins?: PinSet): Promise<RouteDecision> {
     const ctx = this.routeContext(thread)
     const manual = (agent: AgentId): RouteDecision => ({ agent, reason: `Elegido por ti → ${AGENT_NAMES[agent]}`, method: 'manual' })
     const mode = this.d.settings().routerMode
-    const mention = /^@(claude|codex)\b/i.test(text.trim())
-    const withModel = (d: RouteDecision, cls?: Pick<Classification, 'tier' | 'tierConfidence' | 'ultra'>) => this.withModel(thread, d, cls, pins)
+    const mention = text.trim().match(/^@(claude|codex)\b/i)
+    const localTier = localTaskTier(text)
+    const withModel = (d: RouteDecision, tier = localTier) => this.withModel(thread, d, { tier }, pins)
     if (requestsImageGeneration(text)) {
       if (!ctx.available.codex) throw new Error('Activa Codex para generar imágenes')
       return withModel({ agent: 'codex', reason: 'Generación de imágenes → Codex', method: 'rules' })
     }
-    if (!override && !mention && this.hasDirectRoute(text, ctx)) return withModel(decideRoute(text, ctx))
-    if (mode === 'jev') {
-      const cls = await this.understand(thread, text, ctx, JEV_BUDGET.send, !override)
-      if (override || mention) return withModel(override ? manual(override) : decideRoute(text, ctx), cls)
-      const local = decideRoute(text, ctx, cls)
-      const clear = clearTaskCategory(text)
-      if (clear && local.category === clear) return withModel(local, cls)
-      const target: AgentId | undefined = cls?.delegate === 'other' ? (ctx.lastAgent ? (ctx.lastAgent === 'claude' ? 'codex' : 'claude') : undefined) : cls?.delegate
-      if (cls && target && (cls.delegateConfidence ?? 0) >= 0.6 && ctx.available[target] &&
-          (cls.delegate === 'other' ? /\b(?:(?:el|al|la) otr[oa]|the other)\b/i.test(text) : new RegExp(`\\b${target}\\b`, 'i').test(text))) {
-        const agent = target
-        return withModel({ agent, reason: `Se lo pides a ${AGENT_NAMES[agent]}`, method: 'jev', category: cls.category, delegated: true }, cls)
-      }
-      const deep = await this.analyze(thread, text, ctx, cls)
-      if (deep) return withModel(deep.decision, {
-        tier: cls?.tier ?? deep.tier,
-        tierConfidence: cls?.tier ? cls.tierConfidence : undefined,
-        ultra: cls?.ultra
-      })
-      return withModel(local, cls)
-    }
     if (override) return withModel(manual(override))
-    const rules = decideRoute(text, ctx)
-    if (rules.method === 'mention' || mode !== 'ai' || !this.d.aiRoute) return withModel(rules)
-    try {
-      const cwd = this.d.store.getProject(thread.projectId)?.path ?? process.cwd()
-      const out = await this.d.aiRoute(aiRoutePrompt(text, ctx), cwd)
-      const m = out.match(/\{[\s\S]*\}/)
-      const j = m ? JSON.parse(m[0]) : null
-      if (j?.agent === 'claude' || j?.agent === 'codex') {
-        const agent = j.agent as AgentId
-        if (!ctx.available[agent]) return withModel(rules)
-        const tier = j.difficulty === 'hard' || j.difficulty === 'easy' ? (j.difficulty as ModelTier) : undefined
-        return withModel({ agent, reason: String(j.reason || `Decidido por IA → ${AGENT_NAMES[agent]}`).slice(0, 160), method: 'ai', category: rules.category }, { tier })
-      }
-    } catch {
-      /* si falla, se usan las reglas */
-    }
-    return withModel(rules)
-  }
+    if (mention || requestsComputerControl(text) || mode !== 'ai') return withModel(decideRoute(text, ctx))
 
-  // Análisis a fondo con un modelo rápido (Haiku) cuando el mensaje nombra a un agente, trata de manejar el ordenador o Jev
-  // no lo tiene claro. Entiende la intención («dile a Codex que…» ≠ «cómo funciona Codex»), que unas palabras clave no captan.
-  // Si no contesta a tiempo o falla, se usa lo que decidió Jev con sus reglas.
-  private async analyze(thread: ThreadMeta | undefined, text: string, ctx: RouteContext, cls?: Classification): Promise<{ decision: RouteDecision; tier?: ModelTier } | undefined> {
-    const t = text.trim()
-    if (!this.d.aiRoute || !t || /^@(claude|codex)\b/i.test(t)) return
-    const unsure = !cls || cls.category === undefined || (cls.confidence ?? 0) < 0.6
-    if (!AGENT_REFERENCE.test(t) && !(cls && unsure)) return
-    try {
-      const last = ctx.lastAgent && thread ? this.sessionOf(thread, ctx.lastAgent) : undefined
-      const cwd = (thread && this.d.store.getProject(thread.projectId)?.path) ?? process.cwd()
-      const t0 = Date.now()
-      const out = await within(this.d.aiRoute(analyzeRoutePrompt(t, ctx, last ? this.d.store.lastUserText(last.id) : undefined), cwd), 8000)
-      logger.info('router.analyze', { ms: Date.now() - t0, answered: out !== undefined })
-      const m = out?.match(/\{[\s\S]*\}/)
-      const j = m ? JSON.parse(m[0]) : null
-      if (j?.agent !== 'claude' && j?.agent !== 'codex') return
-      const agent = j.agent as AgentId
-      if (!ctx.available[agent]) return
-      const tier = j.difficulty === 'hard' || j.difficulty === 'easy' ? (j.difficulty as ModelTier) : undefined
-      const delegated = j.delegated === true
-      if (!delegated && AGENT_REFERENCE.test(t) && !unsure) return
-      const reason = String(j.reason || `Analizado → ${AGENT_NAMES[agent]}`).slice(0, 160)
-      return { tier, decision: { agent, reason: `${reason} · analizado con IA`, method: 'ai', category: cls?.category, delegated } }
-    } catch {
-      return
+    const delegate = explicitDelegation(text, ctx.lastAgent)
+    if (delegate) {
+      if (!ctx.available[delegate]) throw new Error(`${AGENT_NAMES[delegate]} no está disponible. Elige un agente disponible.`)
+      return withModel({ agent: delegate, reason: `Se lo pides a ${AGENT_NAMES[delegate]}`, method: 'manual', delegated: true })
     }
+
+    const routeError = 'Haiku no pudo elegir un agente disponible. Reintenta o elige con @claude o @codex.'
+    const last = ctx.lastAgent ? this.sessionOf(thread, ctx.lastAgent) : undefined
+    const previousRequest = last ? this.d.store.lastUserText(last.id) : undefined
+    const cwd = this.d.store.getProject(thread.projectId)?.path ?? process.cwd()
+    let choice: { agent?: AgentId; reason?: string; difficulty?: string } | undefined
+    try {
+      const out = await this.d.aiRoute?.(aiRoutePrompt(text, ctx, previousRequest), cwd)
+      const json = out?.match(/\{[\s\S]*\}/)
+      if (json) choice = JSON.parse(json[0])
+    } catch (error) {
+      throw new Error(routeError, { cause: error })
+    }
+    if ((choice?.agent !== 'claude' && choice?.agent !== 'codex') || !ctx.available[choice.agent]) throw new Error(routeError)
+    const agent = choice.agent
+    const tier = choice.difficulty === 'hard' || choice.difficulty === 'easy' ? choice.difficulty : undefined
+    return this.withModel(thread, { agent, reason: String(choice.reason || `Decidido por Haiku → ${AGENT_NAMES[agent]}`).slice(0, 160), method: 'ai' }, { tier }, pins)
   }
 
   private autoEffort() {
@@ -285,7 +190,7 @@ export class Dispatcher {
     return this.autoEffort() ? this.withEffort(out, session ?? undefined, cls, pins, models) : out
   }
 
-  // Razonamiento del turno: el que fijaste en la conversación o, si no, medio salvo que Jev vea clara la dificultad
+  // Razonamiento del turno: el que fijaste en la conversación o, si no, medio salvo que haya una estimación con suficiente confianza
   private withEffort(d: RouteDecision, session: SessionMeta | undefined, cls: Pick<Classification, 'tier' | 'tierConfidence' | 'ultra'> | undefined, pins: PinSet | undefined, models?: AgentModel[]): RouteDecision {
     const name = (e: string) => EFFORT_NAMES[e] ?? e
     const pinned = session?.effort || pins?.efforts?.[d.agent]
@@ -370,6 +275,18 @@ export class Dispatcher {
     return session
   }
 
+  sendSession(id: string, prompt: string, context?: string, images?: string[]): { runId?: string; queued?: boolean } {
+    const session = this.d.store.getSession(id)
+    if (!session) throw new Error('Conversación no encontrada')
+    if (!this.d.service.isRunning(id) && !this.processing.has(id) && !this.d.store.nextQueued({ sessionId: id })) {
+      const { runId } = this.d.service.send(id, prompt, context, { images })
+      return { runId }
+    }
+    this.enqueue({ projectId: session.projectId, sessionId: id, prompt, context, images })
+    if (!this.d.service.isRunning(id)) void this.onIdle(session)
+    return { queued: true }
+  }
+
   async sendThread(
     threadId: string,
     text: string,
@@ -377,8 +294,8 @@ export class Dispatcher {
   ): Promise<ThreadSendResult> {
     let thread = this.d.store.getThread(threadId)
     if (!thread) throw new Error('Conversación no encontrada')
-    // Con un agente del hilo trabajando, el mensaje va directo a la cola, sin pasar por Jev. Desde ahí decides:
-    // añadirlo al turno en curso, mandarlo al otro agente o dejarlo para que Jev lo reparta cuando quede libre.
+    // Con un agente del hilo trabajando, el mensaje va directo a la cola, sin pasar por el enrutador. Desde ahí decides:
+    // añadirlo al turno en curso, mandarlo al otro agente o dejarlo para que el enrutador lo reparta cuando quede libre.
     if (!opts.fromQueue) {
       const busy = (['claude', 'codex'] as AgentId[]).filter((a) => this.sessionOf(thread!, a)?.running)
       const mention = text.trim().match(/^@(claude|codex)\b/i)?.[1].toLowerCase() as AgentId | undefined
@@ -387,7 +304,7 @@ export class Dispatcher {
       if (want ? busy.includes(want) : busy.length > 0) {
         const agent = want ?? busy[0]
         const current = this.sessionOf(thread, agent)!
-        // Con hijos activos, seguir hablando con su principal sin Jev ni otra sesión.
+        // Con hijos activos, seguir hablando con su principal sin enrutado ni otra sesión.
         if (this.d.service.hasActiveSubagents?.(current.id) && await this.d.service.steer(current.id, text, opts.context, opts.images)) {
           return { sessionId: current.id, steered: true, decision: { agent, reason: `Continuar con ${AGENT_NAMES[agent]} mientras trabajan sus subagentes`, method: 'manual' } }
         }
@@ -464,9 +381,10 @@ export class Dispatcher {
   }
 
   // «Enviar ya» añade al turno activo o inicia el siguiente si ya está libre. Nunca lo cancela.
-  async sendNow(id: string, to: 'current' | 'other' = 'current'): Promise<'sent'> {
+  async sendNow(id: string, to: 'current' | 'other' = 'current'): Promise<'sent' | 'queued'> {
     const q = this.d.store.getQueued(id)
     if (!q) throw new Error('Ese mensaje ya no está en la cola')
+    if (q.sessionId && !q.threadId) return this.sendSessionNow(q, q.sessionId)
     let busy: string | undefined
     const thread = q.threadId ? this.d.store.getThread(q.threadId) : undefined
     if (thread) {
@@ -496,14 +414,6 @@ export class Dispatcher {
       }
       const thread = this.d.store.getThread(q.threadId)
       busy = r.decision && thread?.sessions[r.decision.agent]
-    } else if (q.sessionId) {
-      if (!this.d.service.isRunning(q.sessionId)) {
-        this.d.service.send(q.sessionId, q.prompt, q.context, { images: q.images })
-        this.d.store.removeQueued(id)
-        this.pushQueue(q.projectId)
-        return 'sent'
-      }
-      busy = q.sessionId
     }
     if (!busy) throw new Error('No se pudo enviar el mensaje')
     // si el agente admite mensajes a mitad de turno, entra en lo que está haciendo (sin pararlo)
@@ -513,6 +423,29 @@ export class Dispatcher {
       return 'sent'
     }
     return 'sent'
+  }
+
+  private async sendSessionNow(q: QueuedMessage, id: string): Promise<'sent' | 'queued'> {
+    const session = this.d.store.getSession(id)
+    if (!session) throw new Error('Conversación no encontrada')
+    if (this.processing.has(id)) return 'queued'
+    this.processing.add(id)
+    try {
+      if (this.d.service.isRunning(id)) {
+        const accepted = await this.d.service.steer(id, q.prompt, q.context, q.images)
+        if (!accepted && this.d.service.isRunning(id)) return 'queued'
+        if (!this.d.store.getQueued(q.id)) return accepted ? 'sent' : 'queued'
+        if (!accepted) this.d.service.send(id, q.prompt, q.context, { images: q.images })
+      } else {
+        this.d.service.send(id, q.prompt, q.context, { images: q.images })
+      }
+      this.d.store.removeQueued(q.id)
+      this.pushQueue(q.projectId)
+      return 'sent'
+    } finally {
+      this.processing.delete(id)
+      if (!this.d.service.isRunning(id)) void this.onIdle(session)
+    }
   }
 
   // Una conversación ha quedado libre: siguiente mensaje de su cola
@@ -541,7 +474,7 @@ export class Dispatcher {
           this.processing.delete(key)
           this.pushQueue(session.projectId)
         }
-      } else if (!session.orchestrationId) {
+      } else if (!session.orchestrationId && !this.processing.has(session.id) && !this.d.service.isRunning(session.id)) {
         const next = this.d.store.nextQueued({ sessionId: session.id })
         if (!next) return
         this.d.service.send(session.id, next.prompt, next.context, { images: next.images })

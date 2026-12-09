@@ -114,7 +114,7 @@ const service = new SessionService({
 })
 const jev = new Jev({ dir: join(APP_HOME, 'jev'), onStatus: s => push('jev:status', s), log: (m, d) => logger.info(m, d) })
 const dispatcher = new Dispatcher({
-  store, service, push, settings, available, jev,
+  store, service, push, settings, available,
   models: agent => agentInfo.find(a => a.agent === agent)?.models,
   aiRoute: (prompt, cwd) => {
     const bin = resolveBin('claude', settings())
@@ -180,9 +180,6 @@ async function refreshAccountUsage() {
 }
 const usageRefresh = new UsageRefresh(refreshAccountUsage)
 let usageStart: ReturnType<typeof setTimeout> | undefined
-function warmJev() {
-  if (settings().routerMode === 'jev' && jev.installed()) jev.ensure().catch(e => logger.warn('jev.warm', { error: String(e) }))
-}
 function externalTranscript(projectId: string, agent: AgentId, id: string) {
   const p = store.getProject(projectId)
   if (!p) throw new Error('Proyecto no encontrado')
@@ -250,17 +247,10 @@ function handlers(): Handlers { return {
     },
 'sessions:messages': (id) => store.messages(id),
 'sessions:search': (projectId, q) => (q.trim() ? store.search(projectId, q.trim()) : []),
-'sessions:send': async (id, prompt, context, images) => {
-      if (service.isRunning(id)) {
-        if (await service.steer(id, prompt, context, images)) return { steered: true }
-        dispatcher.enqueue({ projectId: store.getSession(id)!.projectId, sessionId: id, prompt, context, images })
-        // Puede haber terminado entre comprobar el estado y añadir el mensaje a la cola.
-        if (!service.isRunning(id)) void dispatcher.onIdle(store.getSession(id)!)
-        return { queued: true }
-      }
-      const { runId } = service.send(id, prompt, context, { images })
+'sessions:send': (id, prompt, context, images) => {
+      const result = dispatcher.sendSession(id, prompt, context, images)
       updateDockBadge()
-      return { runId }
+      return result
     },
 'sessions:cancel': (id) => service.cancel(id),
 'perm:answer': (id, decision) => service.permissions.answer(id, decision),
@@ -308,19 +298,14 @@ function handlers(): Handlers { return {
 'jev:install': async () => {
       store.audit(null, 'user', 'jev.install', { release: jev.status().release, source: jev.status().source })
       await jev.install()
-      // recién instalado, pasa a ser el enrutador
-      store.saveSettings({ routerMode: 'jev' })
-      jev.ensure().catch(() => {})
       return settings()
     },
 'jev:cancel': () => jev.cancelInstall(),
 'jev:stop': () => jev.stop(),
 'jev:remove': async () => {
       await jev.remove()
-      if (settings().routerMode === 'jev') store.saveSettings({ routerMode: 'rules' })
       return settings()
     },
-'jev:warm': () => warmJev(),
 'jev:test': (text) => {
       const s = settings()
       return jev.test(text, { categories: Object.fromEntries(routeCategories(s).map((c) => [c.id, c.description.trim() || c.label])), difficultyCriteria: difficultyCriteria(s) })

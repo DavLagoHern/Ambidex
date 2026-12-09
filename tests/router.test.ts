@@ -60,6 +60,12 @@ describe('motor de enrutado', () => {
     expect(decideRoute('vale, hazlo', ctx({ lastAgent: 'codex' }))).toMatchObject({ agent: 'codex', reason: expect.stringContaining('Sigue') })
   })
 
+  it('distingue una instrucción concreta de una continuación aunque empiece por «ahora»', () => {
+    expect(decideRoute('Ahora haz commit', ctx({ lastAgent: 'claude' }))).toMatchObject({ agent: 'codex', category: 'terminal' })
+    expect(decideRoute('y ahora qué', ctx({ lastAgent: 'claude' }))).toMatchObject({ agent: 'claude', reason: expect.stringContaining('Sigue') })
+    expect(decideRoute('Explícame el control remoto del ordenador', ctx())).toMatchObject({ agent: 'claude', category: 'explain' })
+  })
+
   it('evita al agente ocupado, sin sesión o al límite', () => {
     expect(decideRoute('Planifica el despliegue', ctx({ busy: { claude: true, codex: false } }))).toMatchObject({ agent: 'codex', reason: expect.stringContaining('ocupado') })
     expect(decideRoute('Planifica el despliegue', ctx({ available: { claude: false, codex: true } }))).toMatchObject({ agent: 'codex' })

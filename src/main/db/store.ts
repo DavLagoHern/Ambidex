@@ -44,6 +44,7 @@ export class Store {
     const rows = this.db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE '\\_%' ESCAPE '\\'").all() as Row[]
     const s: Record<string, unknown> = { ...DEFAULT_SETTINGS }
     for (const r of rows) s[r.key] = json(r.value, undefined)
+    if (s.routerMode === 'jev') s.routerMode = 'rules'
     return s as unknown as Settings
   }
 

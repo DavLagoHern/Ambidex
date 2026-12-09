@@ -2,7 +2,7 @@ import { ChildProcess, execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { arch, cpus, platform } from 'node:os'
+import { arch, platform } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -108,7 +108,9 @@ export class Jev {
   private proc?: ChildProcess
   private port = 0
   private key = ''
+  private startGeneration = 0
   private starting?: Promise<void>
+  private testing = false
   private idle?: ReturnType<typeof setTimeout>
   private abort?: AbortController
   private st: JevStatus
@@ -271,10 +273,12 @@ export class Jev {
 
   private async start() {
     this.set({ state: 'starting', error: undefined })
-    this.port = await freePort()
+    const generation = this.startGeneration
+    const port = await freePort()
+    if (generation !== this.startGeneration) throw new Error('Arranque de Jev cancelado')
+    this.port = port
     this.key = randomBytes(24).toString('hex')
-    // la mitad de los núcleos: rápido sin quitarle fluidez al resto del Mac
-    const threads = Math.max(2, Math.min(8, Math.ceil(cpus().length / 2)))
+    const threads = 2
     const p = spawn(this.bin, ['serve', '--host', '127.0.0.1', '--port', String(this.port), '--threads', String(threads)], {
       cwd: this.home,
       env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '', JEV_API_KEY: this.key },
@@ -308,7 +312,7 @@ export class Jev {
       this.set({ state: 'stopped', error: crashed && code ? `Jev se cerró (código ${code}): ${tail.trim().split('\n').pop() ?? ''}` : this.st.error })
     })
     const t0 = Date.now()
-    const deadline = t0 + (this.d.startTimeoutMs ?? 90_000)
+    const deadline = t0 + (this.d.startTimeoutMs ?? 9000)
     while (Date.now() < deadline) {
       if (this.proc !== p) throw new Error(`Jev no pudo arrancar: ${tail.trim().split('\n').slice(-2).join(' ') || 'se cerró'}`)
       try {
@@ -330,14 +334,17 @@ export class Jev {
 
   private touch() {
     clearTimeout(this.idle)
-    // libera ~1 GB de memoria cuando no se usa
-    this.idle = setTimeout(() => this.stop(), this.d.idleMs ?? 30 * 60_000)
+    this.idle = setTimeout(() => this.stop(), this.d.idleMs ?? 30_000)
   }
 
   async stop() {
+    this.startGeneration++
     clearTimeout(this.idle)
     const p = this.proc
-    if (!p) return
+    if (!p) {
+      if (this.st.state === 'starting') this.set({ state: 'stopped' })
+      return
+    }
     this.set({ state: 'stopped' })
     killGroup(p.pid, 'SIGTERM')
     const until = Date.now() + 3000
@@ -348,16 +355,26 @@ export class Jev {
   // ---------- decisiones ----------
 
   private async ask(state: Record<string, unknown>, questions: Record<string, unknown>, timeoutMs: number): Promise<Answers> {
+    const deadline = Date.now() + timeoutMs
     await this.ensure()
-    const r = await this.fetch(`http://127.0.0.1:${this.port}/v1/systemone`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.key}` },
-      body: JSON.stringify({ model: 'jev-latest', state, questions }),
-      signal: AbortSignal.timeout(timeoutMs)
-    })
-    const j = (await r.json().catch(() => null)) as { answers?: Answers; detail?: unknown } | null
-    if (!r.ok || !j?.answers) throw new Error(`Jev respondió ${r.status}: ${JSON.stringify(j?.detail ?? j).slice(0, 200)}`)
-    this.touch()
+    const server = this.proc
+    const signal = AbortSignal.timeout(Math.max(0, deadline - Date.now()))
+    let j: { answers?: Answers; detail?: unknown } | null
+    try {
+      const r = await this.fetch(`http://127.0.0.1:${this.port}/v1/systemone`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.key}` },
+        body: JSON.stringify({ model: 'jev-latest', state, questions }),
+        signal
+      })
+      j = (await r.json()) as typeof j
+      if (!r.ok || !j?.answers) throw new Error(`Jev respondió ${r.status}: ${JSON.stringify(j?.detail ?? j).slice(0, 200)}`)
+    } catch (error) {
+      // Cancelar HTTP no garantiza que OpenVINO deje de calcular.
+      if (signal.aborted && server === this.proc) void this.stop()
+      throw error
+    }
+    if (server === this.proc && this.st.state === 'ready') this.touch()
     return j.answers
   }
 
@@ -368,6 +385,7 @@ export class Jev {
     if (hit) return { cached: true, p: Promise.resolve(hit) }
     let p = this.inFlight.get(key)
     if (!p) {
+      if (this.inFlight.size) return { cached: false, p: Promise.reject(new Error('Jev está atendiendo otra consulta')) }
       const t0 = Date.now()
       p = this.ask(state, questions, timeoutMs)
         .then((a) => {
@@ -386,10 +404,7 @@ export class Jev {
     return { cached: false, p }
   }
 
-  // Dos peticiones, una tras otra (Jev las atiende de una en una): primero a quién va (tipo de tarea, si continúa,
-  // si se delega; ≈1 s) y luego la dificultad, que solo afina el modelo (≈1,7 s). Juntas tardaban 3,5-4,7 s, más
-  // de lo que espera el envío, y acababan decidiendo las reglas. Todo cabe en `budgetMs`: si la dificultad no
-  // llega a tiempo se devuelve sin ella y, al terminar, queda guardada para la próxima vez.
+  // La dificultad comparte el plazo de la decisión principal.
   async classify(text: string, ctx: JevContext, timeoutMs = 4000, budgetMs = 3000) {
     const message = text.slice(0, 3000)
     const state: Record<string, unknown> = { message }
@@ -406,19 +421,12 @@ export class Jev {
     const route = this.answers(JSON.stringify(['route', state, categories]), state, routeQ, timeoutMs)
     // la dificultad se juzga solo con el mensaje (sin la petición anterior): menos texto y más rápido
     const diffKey = JSON.stringify(['difficulty', message, levels])
-    const askDiff = () => this.answers(diffKey, { message }, { ultra: { type: 'noul', instructions: ULTRA_Q }, difficulty: { type: 'choice', instructions: DIFFICULTY_Q, criteria: levels } }, timeoutMs)
     const diffCached = ctx.difficulty ? this.answered.has(diffKey) : true
-    // la dificultad empieza al terminar la ruta (o si falla) para no retrasarla
-    const diff = ctx.difficulty ? route.p.then(askDiff, askDiff).then((x) => x.p) : undefined
-    diff?.catch(() => {})
     const a = await route.p
-    let d: Answers | undefined
-    if (diff) {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const left = Math.max(0, t0 + budgetMs - 50 - Date.now())
-      d = await Promise.race([diff.catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), left)))])
-      clearTimeout(timer)
-    }
+    const left = Math.min(timeoutMs, t0 + budgetMs - Date.now())
+    const d = ctx.difficulty && (diffCached || left > 100)
+      ? await this.answers(diffKey, { message }, { ultra: { type: 'noul', instructions: ULTRA_Q }, difficulty: { type: 'choice', instructions: DIFFICULTY_Q, criteria: levels } }, Math.max(1, left)).p.catch(() => undefined)
+      : undefined
     const ms = route.cached && diffCached ? 0 : Date.now() - t0
     const cat = a.category
     const confidence = cat?.confidence
@@ -446,7 +454,17 @@ export class Jev {
   }
 
   async test(text: string, ctx: JevContext = {}): Promise<JevTest> {
-    const c = await this.classify(text, { ...ctx, difficulty: true }, 120_000, 120_000)
-    return { ms: c.ms, category: c.category, confidence: c.confidence, probabilities: c.probabilities, followUp: c.followP, tier: c.tier, tierConfidence: c.tierConfidence }
+    if (this.testing) throw new Error('Jev ya está ejecutando una prueba')
+    this.testing = true
+    try {
+      const c = await this.classify(text, { ...ctx, difficulty: true }, 12_000, 12_000)
+      return { ms: c.ms, category: c.category, confidence: c.confidence, probabilities: c.probabilities, followUp: c.followP, tier: c.tier, tierConfidence: c.tierConfidence }
+    } finally {
+      try {
+        await this.stop()
+      } finally {
+        this.testing = false
+      }
+    }
   }
 }

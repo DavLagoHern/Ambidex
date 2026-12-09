@@ -809,7 +809,7 @@ export function AgentPills({
         className="pill"
         title={
           autoEffort && !effort
-            ? 'Auto: medio por defecto. Jev lo sube a alto solo si ve clara una tarea difícil (o lo baja con una sencilla); los niveles por encima de alto solo si los eliges tú'
+            ? 'Auto: usa razonamiento medio por defecto. Puedes fijar otro nivel para esta conversación.'
             : 'Nivel de razonamiento: más alto = mejor en tareas difíciles, más lento y consume más límite'
         }
       >
@@ -859,7 +859,8 @@ export function QueueList({ items }: { items: QueuedMessage[] }) {
   return (
     <div className="queue">
       <div className="queue-head">
-        <Icon.clock size={12} /> En cola · {items.length} <span className="muted">si no eliges, Jev lo reparte cuando quede libre</span>
+        <Icon.clock size={12} /> En cola · {items.length}{' '}
+        <span className="muted">{items[0].threadId ? 'Ambidex asignará los mensajes cuando quede libre' : 'Se envían al terminar el turno'}</span>
       </div>
       {items.map((q, i) => {
         const r = roles(q)
@@ -884,9 +885,15 @@ export function QueueList({ items }: { items: QueuedMessage[] }) {
               {q.prompt}
             </span>
           )}
-          <button className="icon-btn" title={r ? `Añadir al turno de ${AGENT_NAMES[r.current]} sin detenerlo` : 'Enviar ya'} onClick={() => ps.sendQueuedNow(q.id)}>
-            <Icon.send size={12} />
-          </button>
+          {q.threadId ? (
+            <button className="icon-btn" title={r ? `Añadir al turno de ${AGENT_NAMES[r.current]} sin detenerlo` : 'Enviar ya'} onClick={() => ps.sendQueuedNow(q.id)}>
+              <Icon.send size={12} />
+            </button>
+          ) : (
+            <button className="btn small" title="Añadir al turno en curso si el agente admite mensajes" onClick={() => ps.sendQueuedNow(q.id)}>
+              <Icon.send size={12} /> Enviar ahora
+            </button>
+          )}
           {r && (
             <button className="icon-btn" title={`Mandárselo a ${AGENT_NAMES[r.other]}`} onClick={() => ps.sendQueuedNow(q.id, 'other')}>
               <AgentLogo agent={r.other} size={12} />

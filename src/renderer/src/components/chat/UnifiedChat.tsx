@@ -3,7 +3,6 @@ import type { AgentId, ChatItem, RouteDecision } from '@shared/types'
 import { AGENT_NAMES } from '@shared/types'
 import { ACTIVE_STATUSES, ORCH_MODES, OrchMode, Orchestration } from '@shared/orchestrator'
 import { EFFORT_NAMES } from '@shared/router'
-import { api } from '../../lib/api'
 import { askText, confirmAsync, toast, useApp } from '../../lib/app-store'
 import { PendingSend, SessionView, Target, usePS, useStore } from '../../lib/project-store'
 import { timeAgo } from '../../lib/utils'
@@ -119,7 +118,7 @@ function PendingTurn({ p }: { p: PendingSend }) {
           <CopyButton text={p.text} title="Copiar el mensaje" className="icon-btn msg-copy" />
           <div className="msg-user">{p.text}</div>
         </div>
-        {!p.error && <div className="row gap msg-user-meta"><span className="route-chip">{target === 'auto' ? 'Jev está pensando…' : 'Preparando…'}</span></div>}
+        {!p.error && <div className="row gap msg-user-meta"><span className="route-chip">{target === 'auto' ? 'Eligiendo agente…' : 'Preparando…'}</span></div>}
         {p.error && (
           <span className="route-chip" title={p.error}>
             <Icon.fail size={11} /> No confirmado <CopyButton text={p.text} className="icon-btn" title="Copiar el mensaje para recuperarlo" />
@@ -196,12 +195,11 @@ const TARGETS: { id: Target; label: string; hint: string }[] = [
   { id: 'team', label: 'Equipo', hint: 'Los dos se organizan: plan, reparto, revisión cruzada y tu aprobación' }
 ]
 
-let lastWarm = 0
 
 function UnifiedComposer({ threadId }: { threadId: string | null }) {
   const ps = usePS()
   const chosen = useStore((s) => s.target)
-  // «Responder» manda el próximo mensaje a ese agente sin pasar por Jev; luego vuelve a lo elegido
+  // «Responder» manda el próximo mensaje a ese agente directamente; luego vuelve a lo elegido
   const replyTo = useStore((s) => s.replyTo)
   const target: Target = replyTo && chosen !== 'team' ? replyTo : chosen
   useEffect(() => {
@@ -219,13 +217,6 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
   const [menu, setMenu] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   useAutosize(ta, text)
-  // Jev tarda 4-8 s en arrancar: se despierta al abrir el chat (y de nuevo al escribir) para que decida él al enviar y no las reglas
-  const typing = text.length > 0
-  useEffect(() => {
-    if (target === 'team' || Date.now() - lastWarm < 60_000) return
-    lastWarm = Date.now()
-    api.jev.warm().catch(() => {})
-  }, [typing, target])
   const mentions = useMentions(ta, text, setText, true)
   const att = useAttachments()
   const drop = useFileDrop((fn) => setText(fn), att.add)
@@ -270,7 +261,7 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
           <div className={`reply-to agent-${replyTo}`}>
             <Icon.back size={12} />
             <span>
-              Respondiendo a <b>{AGENT_NAMES[replyTo]}</b> · sin pasar por Jev
+              Respondiendo a <b>{AGENT_NAMES[replyTo]}</b>
             </span>
             <button className="icon-btn" title="Cancelar: vuelve a decidir Jev (Esc)" onClick={() => ps.set({ replyTo: null })}>
               <Icon.x size={12} />

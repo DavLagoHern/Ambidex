@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import type { AgentId, AgentModel, ChatItem, ModelTier, RouteCategory } from '../src/shared/types'
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentId, AgentModel, ChatItem } from '../src/shared/types'
 import { DEFAULT_MODEL_POLICY } from '../src/shared/types'
 import { pickEffort, pickModel } from '../src/shared/router'
 import { Dispatcher } from '../src/main/agents/dispatcher'
@@ -38,13 +38,12 @@ describe('modelo según la dificultad', () => {
 })
 
 describe('chat único: agente y modelo de cada mensaje', () => {
-  function setup(classify?: (text: string) => { category?: RouteCategory; tier?: ModelTier; tierConfidence?: number }) {
+  function setup(aiRoute?: (prompt: string, cwd: string) => Promise<string>) {
     const store = memoryStore()
     const project = store.openProject(tmpDir(), 'demo', null)
     // estas pruebas son del modo «decide la dificultad»; el de «ligero solo cerca del límite» tiene la suya
-    store.saveSettings({ routerMode: 'jev', modelPolicy: { ...DEFAULT_MODEL_POLICY, lightOnlyNearLimit: false } })
+    store.saveSettings({ modelPolicy: { ...DEFAULT_MODEL_POLICY, lightOnlyNearLimit: false } })
     const sent: { sessionId: string; opts: SendOptions }[] = []
-    const asked: { text: string; difficulty?: boolean }[] = []
     const service = {
       getSession: (id: string) => store.getSession(id),
       send: (sessionId: string, _p: string, _c: string | undefined, opts: SendOptions) => {
@@ -52,25 +51,17 @@ describe('chat único: agente y modelo de cada mensaje', () => {
         return { runId: 'r', done: new Promise(() => {}) }
       }
     }
-    const jev = {
-      classify: async (text: string, ctx: { difficulty?: boolean }) => {
-        asked.push({ text, difficulty: ctx.difficulty })
-        const c = classify?.(text) ?? { category: /error|arregla/i.test(text) ? 'debug' : 'plan', tier: /arquitectura|refactoriza/i.test(text) ? 'hard' : 'easy' }
-        return { via: 'jev' as const, followUp: false, confidence: 0.7, ...c } as never
-      }
-    }
-    const dispatcher = new Dispatcher({ store, service: service as never, push: () => {}, settings: () => store.getSettings(), available: () => true, jev, models: (a) => CATALOG[a] })
-    return { store, project, dispatcher, sent, asked }
+    const dispatcher = new Dispatcher({ store, service: service as never, push: () => {}, settings: () => store.getSettings(), available: () => true, aiRoute, models: (a) => CATALOG[a] })
+    return { store, project, dispatcher, sent }
   }
 
-  it('Jev decide agente y dificultad en la misma consulta; la conversación no fija modelo', async () => {
+  it('las reglas deciden agente y dificultad; la conversación no fija modelo', async () => {
     const s = setup()
     const t = s.dispatcher.createThread(s.project.id)
     const r1 = await s.dispatcher.sendThread(t.id, 'Diseña la arquitectura del sistema de pagos')
-    expect(r1.decision).toMatchObject({ agent: 'claude', method: 'jev', model: 'claude-opus-5-5', tier: 'hard' })
+    expect(r1.decision).toMatchObject({ agent: 'claude', method: 'rules', model: 'claude-opus-5-5', tier: 'hard' })
     expect(r1.decision?.reason).toContain('Claude Opus 5.5 (tarea difícil)')
     expect(s.sent[0].opts.model).toBe('claude-opus-5-5')
-    expect(s.asked[0]).toEqual({ text: 'Diseña la arquitectura del sistema de pagos', difficulty: true })
     expect(s.store.getSession(r1.sessionId!)!.model).toBeUndefined()
 
     const r2 = await s.dispatcher.sendThread(t.id, 'Arregla el error del botón')
@@ -81,18 +72,36 @@ describe('chat único: agente y modelo de cada mensaje', () => {
     expect(r3.decision).toMatchObject({ agent: 'claude', method: 'manual', model: 'claude-sonnet-5-5' })
     const r4 = await s.dispatcher.sendThread(t.id, '@codex refactoriza todo el módulo')
     expect(r4.decision).toMatchObject({ agent: 'codex', method: 'mention', model: 'gpt-6.1-sol' })
-    expect(s.asked.at(-1)?.text).toBe('refactoriza todo el módulo')
   })
 
-  it('la orden con @ tiene prioridad sobre lo que infiera Jev', async () => {
-    const s = setup(() => ({ category: 'review', tier: 'easy', delegate: 'codex', delegateConfidence: 0.99 }))
+  it('la orden con @ tiene prioridad sobre las señales del texto', async () => {
+    const s = setup()
     const t = s.dispatcher.createThread(s.project.id)
     const r = await s.dispatcher.sendThread(t.id, '@claude compara lo que hizo Codex')
     expect(r.decision).toMatchObject({ agent: 'claude', method: 'mention' })
   })
 
+  it('en modo Haiku la IA elige el agente y las menciones explícitas van directas', async () => {
+    const route = vi.fn(async () => '{"agent":"claude","difficulty":"easy"}')
+    const s = setup(route)
+    s.store.saveSettings({ routerMode: 'ai' })
+    const t = s.dispatcher.createThread(s.project.id)
+    const r = await s.dispatcher.sendThread(t.id, 'Arregla el fallo del carrito')
+    expect(r.decision).toMatchObject({ agent: 'claude', method: 'ai' })
+    await s.dispatcher.sendThread(t.id, '@codex arréglalo')
+    expect(route).toHaveBeenCalledTimes(1)
+  })
+
+  it('en modo Haiku un error del clasificador deja el mensaje sin enviar', async () => {
+    const s = setup(async () => { throw new Error('red caída') })
+    s.store.saveSettings({ routerMode: 'ai' })
+    const t = s.dispatcher.createThread(s.project.id)
+    await expect(s.dispatcher.sendThread(t.id, 'Arregla el fallo del carrito')).rejects.toThrow('Haiku no pudo elegir un agente')
+    expect(s.sent).toHaveLength(0)
+  })
+
   it('uses powerful models above 80% weekly remaining without raising effort', async () => {
-    const s = setup(() => ({ category: 'implement', tier: 'easy', tierConfidence: 1 }))
+    const s = setup()
     for (const agent of ['claude', 'codex'] as const) {
       s.store.saveLimits({ agent, updatedAt: Date.now(), windows: [{ label: 'Semana', usedPercent: 19, resetsAt: Date.now() / 1000 + 86400 }] })
       const t = s.dispatcher.createThread(s.project.id)
@@ -109,7 +118,7 @@ describe('chat único: agente y modelo de cada mensaje', () => {
   })
 
   it('ligero solo cerca del límite: el potente siempre y Sonnet/Terra pasado el 95 % semanal', async () => {
-    const s = setup(() => ({ category: 'implement', tier: 'easy', tierConfidence: 1 }))
+    const s = setup()
     s.store.saveSettings({ modelPolicy: DEFAULT_MODEL_POLICY })
     const t = s.dispatcher.createThread(s.project.id)
     // sin datos de uso: el potente aunque la tarea sea sencilla
@@ -138,8 +147,8 @@ describe('chat único: agente y modelo de cada mensaje', () => {
     expect(r2.decision?.model).toBe('claude-haiku-5-5')
   })
 
-  it('si Jev duda, el modelo de las sencillas; sin la opción, el de la conversación', async () => {
-    const s = setup(() => ({ category: 'plan' }))
+  it('si la dificultad está sin estimar, el modelo de las sencillas; sin la opción, el de la conversación', async () => {
+    const s = setup()
     const t = s.dispatcher.createThread(s.project.id)
     const r1 = await s.dispatcher.sendThread(t.id, 'algo')
     expect(r1.decision).toMatchObject({ model: 'claude-sonnet-5-5', tier: 'easy' })
@@ -151,46 +160,26 @@ describe('chat único: agente y modelo de cada mensaje', () => {
     expect(r2.decision?.model).toBeUndefined()
     expect(s.store.getSession(r2.sessionId!)!.model).toBe('opus')
     expect(s.sent.at(-1)?.opts.model).toBeUndefined()
-    // sin la opción, al elegir tú el agente no hace falta preguntar a Jev
-    expect(s.asked).toHaveLength(1)
   })
 
-  it('una estimación difícil moderada no dispara modelo potente ni razonamiento alto', async () => {
-    const s = setup(() => ({ category: 'frontend', tier: 'hard', tierConfidence: 0.6 }))
+  it('un cambio acotado conserva modelo ligero y razonamiento medio', async () => {
+    const s = setup()
     const t = s.dispatcher.createThread(s.project.id)
     const r = await s.dispatcher.sendThread(t.id, 'Al pulsar los gastos abre un popup y dime de dónde salen los porcentajes', { agent: 'codex' })
     expect(r.decision).toMatchObject({ model: 'gpt-6.1-terra', effort: 'medium' })
   })
 
-  it('razonamiento: medio por defecto, nunca bajo, alto si es difícil claro y muy alto solo si es ultra', async () => {
-    const s = setup((text) => ({
-      category: 'plan',
-      tier: /arquitectura/.test(text) ? 'hard' : 'easy',
-      tierConfidence: /seguro/.test(text) ? 0.9 : 0.3,
-      ultra: /ultra/.test(text) ? 0.95 : 0.1
-    }))
+  it('las reglas conservan el razonamiento medio incluso cuando el alcance justifica el modelo potente', async () => {
+    const s = setup()
     const t = s.dispatcher.createThread(s.project.id)
-    // duda (o no contesta): medio
-    const r1 = await s.dispatcher.sendThread(t.id, 'arquitectura, quizá')
-    expect(r1.decision).toMatchObject({ effort: 'medium' })
-    expect(r1.decision?.reason).toContain('razonamiento medio (seguridad 30 %, hace falta 90 %)')
-    expect(r1.decision?.tierConfidence).toBe(0.3)
+    const r = await s.dispatcher.sendThread(t.id, 'Investiga el interbloqueo al procesar pagos', { agent: 'codex' })
+    expect(r.decision).toMatchObject({ model: 'gpt-6.1-sol', effort: 'medium' })
     expect(s.sent.at(-1)?.opts.effort).toBe('medium')
-    // la conversación no lo fija: lo decide cada mensaje
-    expect(s.store.getSession(r1.sessionId!)!.effort).toBeUndefined()
-    // tarea difícil clara: alto
-    const r2 = await s.dispatcher.sendThread(t.id, 'arquitectura, seguro')
-    expect(r2.decision?.effort).toBe('high')
-    // sencilla clara: medio, nunca bajo
-    const r3 = await s.dispatcher.sendThread(t.id, 'cambia un texto, seguro')
-    expect(r3.decision?.effort).toBe('medium')
-    // ultra compleja y segura: muy alto si el modelo lo tiene
-    const r4 = await s.dispatcher.sendThread(t.id, 'arquitectura ultra, seguro')
-    expect(r4.decision?.effort).toBe('xhigh')
+    expect(s.store.getSession(r.sessionId!)!.effort).toBeUndefined()
   })
 
   it('razonamiento: manda el que fijes; un modelo sin niveles no recibe ninguno; se puede apagar', async () => {
-    const s = setup(() => ({ category: 'plan', tier: 'hard', tierConfidence: 0.9 }))
+    const s = setup()
     const t = s.dispatcher.createThread(s.project.id)
     const r1 = await s.dispatcher.sendThread(t.id, 'algo difícil', { agent: 'claude', efforts: { claude: 'max' } })
     expect(r1.decision).toMatchObject({ effort: 'max' })
@@ -244,6 +233,68 @@ describe('chat único: lo que hizo el otro agente', () => {
 })
 
 describe('cola: «Enviar ya»', () => {
+  it.each(['claude', 'codex'] as const)('en el chat individual de %s, enviar encola y solo «Enviar ahora» entra en el turno actual', async (agent) => {
+    const store = memoryStore()
+    const cwd = tmpDir()
+    const project = store.openProject(cwd, 'demo', null)
+    const session = store.createSession(project.id, cwd, { agent })
+    let running = false
+    const send = vi.fn(() => {
+      running = true
+      return { runId: 'run', done: new Promise(() => {}) }
+    })
+    const steer = vi.fn(async () => true)
+    const service = { send, steer, isRunning: () => running }
+    const dispatcher = new Dispatcher({ store, service: service as never, push: () => {}, settings: () => store.getSettings(), available: () => true })
+
+    expect(dispatcher.sendSession(session.id, 'Primero')).toEqual({ runId: 'run' })
+    expect(dispatcher.sendSession(session.id, 'Segundo', 'Contexto', ['image.png'])).toEqual({ queued: true })
+    expect(dispatcher.sendSession(session.id, 'Tercero')).toEqual({ queued: true })
+    expect(steer).not.toHaveBeenCalled()
+    const queue = store.listQueue(project.id)
+    expect(queue.map(q => q.prompt)).toEqual(['Segundo', 'Tercero'])
+
+    expect(await dispatcher.sendNow(queue[0].id)).toBe('sent')
+    expect(steer).toHaveBeenCalledExactlyOnceWith(session.id, 'Segundo', 'Contexto', ['image.png'])
+    steer.mockResolvedValueOnce(false)
+    expect(await dispatcher.sendNow(queue[1].id)).toBe('queued')
+    expect(store.listQueue(project.id).map(q => q.prompt)).toEqual(['Tercero'])
+    running = false
+    await dispatcher.onIdle(session)
+    expect(send.mock.calls).toHaveLength(2)
+    expect(send).toHaveBeenLastCalledWith(session.id, 'Tercero', undefined, { images: undefined })
+    expect(store.listQueue(project.id)).toEqual([])
+  })
+
+  it('si el turno acaba durante «Enviar ahora», ese mensaje se entrega una sola vez', async () => {
+    const store = memoryStore()
+    const cwd = tmpDir()
+    const project = store.openProject(cwd, 'demo', null)
+    const session = store.createSession(project.id, cwd, { agent: 'codex' })
+    let running = true
+    let finishSteer!: (accepted: boolean) => void
+    const service = {
+      send: vi.fn(() => {
+        running = true
+        return { runId: 'run', done: new Promise(() => {}) }
+      }),
+      steer: () => new Promise<boolean>(resolve => { finishSteer = resolve }),
+      isRunning: () => running
+    }
+    const dispatcher = new Dispatcher({ store, service: service as never, push: () => {}, settings: () => store.getSettings(), available: () => true })
+    dispatcher.sendSession(session.id, 'Adelantar')
+    dispatcher.sendSession(session.id, 'Dejar en cola')
+    const sending = dispatcher.sendNow(store.nextQueued({ sessionId: session.id })!.id)
+    running = false
+    await dispatcher.onIdle(session)
+    expect(service.send).not.toHaveBeenCalled()
+
+    finishSteer(true)
+    expect(await sending).toBe('sent')
+    expect(service.send).toHaveBeenCalledExactlyOnceWith(session.id, 'Dejar en cola', undefined, { images: undefined })
+    expect(store.listQueue(project.id)).toEqual([])
+  })
+
   it('si no admite entrada mantiene la cola y nunca cancela el turno', async () => {
     const store = memoryStore()
     const project = store.openProject(tmpDir(), 'demo', null)

@@ -77,8 +77,7 @@ export const api = {
     cancel: bind('jev:cancel'),
     stop: bind('jev:stop'),
     remove: bind('jev:remove'),
-    test: bind('jev:test'),
-    warm: bind('jev:warm')
+    test: bind('jev:test')
   },
   cli: {
     updates: bind('cli:updates'),

@@ -51,7 +51,7 @@ export interface IpcContract {
   'sessions:delete': (id: string) => void
   'sessions:messages': (id: string) => ChatItem[]
   'sessions:search': (projectId: string, query: string) => SearchHit[]
-  'sessions:send': (id: string, prompt: string, context?: string, images?: string[]) => { runId?: string; steered?: boolean; queued?: boolean }
+  'sessions:send': (id: string, prompt: string, context?: string, images?: string[]) => { runId?: string; queued?: boolean }
   // deshacer lo que cambió un turno en los ficheros: primero qué pasaría, luego hacerlo (siempre lo pide el usuario)
   'runs:undoPreview': (runId: string) => { files: UndoFile[]; overlapping: number }
   'runs:undo': (runId: string) => { restored: string[]; deleted: string[]; skipped: string[] }
@@ -136,8 +136,6 @@ export interface IpcContract {
   'jev:stop': () => void
   'jev:remove': () => Settings
   'jev:test': (text: string) => JevTest
-  // arrancar Jev en segundo plano (al abrir la app o al empezar a escribir) para que llegue a tiempo al enviar
-  'jev:warm': () => void
   // models/efforts: modelo y razonamiento fijados por agente antes de que exista su conversación en el hilo
   'threads:send': (
     threadId: string,
@@ -153,7 +151,7 @@ export interface IpcContract {
   'queue:remove': (id: string) => void
   'queue:update': (id: string, prompt: string) => void
   // añade al turno en curso sin cancelarlo
-  'queue:sendNow': (id: string, to?: 'current' | 'other') => 'sent'
+  'queue:sendNow': (id: string, to?: 'current' | 'other') => 'sent' | 'queued'
 
   'orch:list': (projectId: string) => Orchestration[]
   'orch:get': (id: string) => Orchestration | undefined

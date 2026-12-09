@@ -200,7 +200,6 @@ function Composer({ agent, compact }: { agent: AgentId; compact?: boolean }) {
   }, [agent])
 
   const running = !!session?.running
-  // añade información al turno activo; el motor conserva en cola lo que llegue al cerrar.
   const send = () => {
     const msg = messageText(text, att.paths)
     if (!msg) return
@@ -220,7 +219,7 @@ function Composer({ agent, compact }: { agent: AgentId; compact?: boolean }) {
           rows={2}
           value={text}
           onPaste={att.onPaste}
-          placeholder={running ? `${AGENT_NAMES[agent]} está trabajando: añade información a su tarea` : `Pide algo a ${AGENT_NAMES[agent]}…  @ ficheros · / tus prompts`}
+          placeholder={running ? `${AGENT_NAMES[agent]} está trabajando. Tu mensaje irá a la cola.` : `Pide algo a ${AGENT_NAMES[agent]}…  @ ficheros · / tus prompts`}
           onChange={(e) => (setText(e.target.value), mentions.trackCaret())}
           onKeyUp={mentions.trackCaret}
           onClick={mentions.trackCaret}
@@ -243,7 +242,7 @@ function Composer({ agent, compact }: { agent: AgentId; compact?: boolean }) {
               <Icon.stop size={12} />
             </button>
           )}
-          <button className={`send-btn agent-${agent}`} disabled={!text.trim() && !att.count} onClick={send} title={running ? 'Añadir al turno actual sin detenerlo (↵)' : 'Enviar (↵)'}>
+          <button className={`send-btn agent-${agent}`} disabled={!text.trim() && !att.count} onClick={send} title={running ? 'Poner en cola (↵)' : 'Enviar (↵)'}>
             <Icon.up size={15} />
           </button>
         </div>

@@ -86,23 +86,20 @@ En el cuadro de texto:
 
 En el chat **Ambos**, cada mensaje va a Claude o a Codex según el tipo de tarea y tus preferencias (**Ajustes → Motor de enrutado**), si continúa la conversación, si un agente está ocupado y su uso del plan. Quién *entiende* el mensaje lo eliges tú:
 
-- **Jev (local):** [jevos](https://github.com/feder-cr/jev), un modelo de ≈0,9B hecho solo para tomar decisiones. Decide el tipo de tarea y si el mensaje continúa lo anterior, sin cuota y en tu Mac (en este Mac, ≈0,7 s por decisión; arranca en ≈8 s y se detiene tras 10 minutos sin uso).
-  - **Instalación:** se instala desde Ajustes con un botón (≈650 MB). Se verifica con SHA-256 y solo escucha en tu Mac.
-  - **Memoria:** mientras está activo usa ≈1 GB, y se detiene solo tras 10 minutos sin mensajes.
-  - **Si tarda:** si no contesta a tiempo, deciden las reglas. En cada mensaje verás la etiqueta **Jev** cuando ha decidido él.
-- **Claude Haiku:** entiende bien, pero tarda unos segundos y gasta algo de cuota.
-- **Reglas:** palabras clave. Son instantáneas, pero no entienden la intención.
+- **Reglas:** el modo por defecto decide en la app según las instrucciones explícitas, el tipo de tarea, la continuidad del hilo, tus preferencias y el estado de los agentes. Funciona sin cargar un modelo.
+- **Claude Haiku:** opción que consulta a Claude Code. La latencia depende de la conexión y consume cuota. Si Haiku no puede elegir un agente disponible, puedes reintentar o elegirlo con @claude o @codex.
+- **Jev:** [modelo local](https://github.com/feder-cr/jev) disponible para pruebas manuales desde Ajustes. Se instala bajo demanda (≈650 MB), arranca al pulsar **Probar** y se cierra al terminar. Las instalaciones que tenían Jev como motor de enrutado pasan a Reglas.
 
 ### Modelo según la dificultad
 
-En la misma consulta en que elige el agente, Jev (o Claude Haiku) clasifica el mensaje como tarea **difícil** o **sencilla**. En **Ajustes → Modelos** marcas qué modelos puede usar cada agente y cuál es para cada caso; los que no marques no se usan nunca. De serie:
+Las reglas estiman la dificultad cuando el alcance está claro. Claude Haiku también devuelve una estimación cuando lo usas para elegir agente. En **Ajustes → Modelos** marcas qué modelos puede usar cada agente y cuál es para cada caso; los que no marques no se usan nunca. De serie:
 
 | | Difíciles | Sencillas |
 |---|---|---|
 | Claude Code | Claude Opus 5.5 | Claude Sonnet 5.5 |
 | Codex | GPT-6.1-Sol | GPT-6.1 Terra |
 
-- El de las difíciles solo se usa si Jev ve el mensaje difícil con una seguridad de al menos el 30 %. Si duda, no contesta a tiempo o el motor son las reglas, se usa el de las sencillas: sigue siendo muy capaz y gasta bastante menos.
+- Con la política por defecto se usa el modelo potente hasta superar el 95 % del uso semanal. Si desactivas esa política, el modelo depende del margen de cuota y de la dificultad estimada.
 - Si fijas un modelo en el selector de la conversación (también antes del primer mensaje), manda el tuyo. «Auto» vuelve a elegirlo en cada mensaje.
 - Un modelo marcado que tu versión del CLI no ofrece no se elige, y Ajustes te avisa.
 

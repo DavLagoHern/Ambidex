@@ -109,7 +109,7 @@ export interface ProjectState {
   pending: PendingSend[]
   orchs: Record<string, Orchestration>
   target: Target
-  // «Responder» en un turno: el próximo mensaje va directo a ese agente, sin pasar por Jev (solo una vez)
+  // «Responder» en un turno: el próximo mensaje va directo a ese agente, en este envío
   replyTo: AgentId | null
   teamMode: OrchMode
   // conversación abierta en el panel lateral (pasos del equipo)
@@ -943,7 +943,9 @@ export class ProjectStore {
   sendQueuedNow = async (id: string, to: 'current' | 'other' = 'current') => {
     const q = this.state.queue.find((x) => x.id === id)
     if (!q) return
-    await attempt(() => api.queue.sendNow(id, to))
+    await attempt(async () => {
+      if (await api.queue.sendNow(id, to) === 'queued') toast('El mensaje sigue en cola y se enviará cuando el agente quede libre.')
+    })
   }
 
   setQueue(items: QueuedMessage[]) {

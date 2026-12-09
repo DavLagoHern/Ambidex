@@ -134,7 +134,7 @@ function CategoriesSection({ settings, set }: { settings: S; set: (p: Partial<S>
     <>
       <div className="set-sub">Quién atiende cada tipo de tarea (tus preferencias)</div>
       <p className="muted small crit-note">
-        El lápiz enseña la descripción que lee Jev para reconocer cada tipo: afínala con tus casos o añade tipos nuevos. Con el motor «Reglas» solo cuentan los de serie (por palabras clave).
+        Las reglas usan los tipos de serie. Las descripciones y los tipos adicionales se usan en las pruebas manuales de Jev.
       </p>
       {cats.map((c) => (
         <CriterionRow
@@ -244,8 +244,7 @@ function PromptsSection() {
   )
 }
 
-// Jev: modelo local de decisiones para el enrutado. Se instala solo si el usuario lo pide.
-function JevCard({ active }: { active: boolean }) {
+function JevCard() {
   const j = useApp((s) => s.jev)
   const settings = useApp((s) => s.settings)
   const [busy, setBusy] = useState(false)
@@ -276,7 +275,7 @@ function JevCard({ active }: { active: boolean }) {
         .slice(0, 3)
     : []
   return (
-    <div className={`jev-card ${active ? 'on' : ''}`}>
+    <div className="jev-card">
       <div className="row gap">
         <Icon.zap size={16} className="jev-icon" />
         <b>Jev</b>
@@ -297,8 +296,7 @@ function JevCard({ active }: { active: boolean }) {
         </span>
       </div>
       <p className="muted small">
-        Un modelo pequeño (≈0,9B) hecho solo para decidir: lee tu mensaje y lo último de la conversación y responde qué tipo de tarea es y si continúa lo anterior.
-        Funciona en tu Mac, sin cuota ni internet; arriba ves lo que tardó la última vez. Tus preferencias de abajo deciden a quién va cada tipo de tarea.
+        Modelo local para pruebas manuales. Se inicia al pulsar Probar y se cierra al terminar.
       </p>
       {j.state === 'unsupported' && <p className="small">Jev solo publica versión para Mac con Apple Silicon.</p>}
       {j.state === 'missing' && (
@@ -341,15 +339,15 @@ function JevCard({ active }: { active: boolean }) {
             <button className="btn" disabled={busy || !sample.trim()} onClick={() => act(() => api.jev.test(sample).then(setTest))}>
               {busy ? <Icon.spinner size={13} className="spin" /> : <Icon.zap size={13} />} Probar
             </button>
-            {j.state === 'ready' && (
-              <button className="btn" onClick={() => act(() => api.jev.stop())} title="Libera su memoria; vuelve a arrancar solo al siguiente mensaje">
+            {(j.state === 'ready' || j.state === 'starting') && (
+              <button className="btn" onClick={() => act(() => api.jev.stop())} title="Cancela la prueba y libera su memoria">
                 Detener
               </button>
             )}
             <button
               className="btn danger-text"
               disabled={busy}
-              onClick={async () => (await confirmAsync('¿Eliminar Jev?', 'Se borra el modelo de tu Mac. El enrutado vuelve a las reglas.', true)) && act(() => api.jev.remove().then((s) => setApp({ settings: s })))}
+              onClick={async () => (await confirmAsync('¿Eliminar Jev?', 'Se borra el modelo de tu Mac.', true)) && act(() => api.jev.remove().then((s) => setApp({ settings: s })))}
             >
               Eliminar
             </button>
@@ -365,7 +363,7 @@ function JevCard({ active }: { active: boolean }) {
               <div className="muted">{top.map(([c, v]) => `${labels[c] ?? c} ${Math.round(v * 100)}%`).join(' · ')}</div>
             </div>
           )}
-          <p className="muted small">Mientras está activo usa ≈1 GB de memoria; se detiene solo tras 10 minutos sin mensajes.</p>
+          <p className="muted small">Arranca al enviar un mensaje que requiere enrutado o al pulsar Probar. Se detiene tras 30 segundos sin consultas.</p>
         </>
       )}
       {j.error && (
@@ -558,12 +556,9 @@ function ModelPolicyCard({ agent, info, policy, onChange }: { agent: AgentId; in
 function ModelsSection({ settings, info }: { settings: S; info: (a: AgentId) => AgentInfo | undefined }) {
   const policy = settings.modelPolicy ?? DEFAULT_MODEL_POLICY
   const save = (patch: Partial<typeof policy>) => saveSettings({ modelPolicy: { ...policy, ...patch } })
-  const who =
-    settings.routerMode === 'jev'
-      ? 'Jev lo estima en la misma consulta en la que elige el agente.'
-      : settings.routerMode === 'ai'
-        ? 'Claude Haiku lo estima al elegir el agente.'
-        : 'Con el motor «Reglas» no se estima: se usa siempre el modelo de las difíciles. Cambia a Jev en Motor de enrutado.'
+  const who = settings.routerMode === 'ai'
+    ? 'Claude Haiku estima la dificultad cuando elige el agente.'
+    : 'Las reglas estiman la dificultad cuando la petición da una señal clara de su alcance.'
   return (
     <>
       <p className="muted">
@@ -581,12 +576,12 @@ function ModelsSection({ settings, info }: { settings: S; info: (a: AgentId) => 
       </Row>
       <Row
         label="Razonamiento automático"
-        hint="Medio por defecto. Solo sube a alto si Jev ve clara una tarea difícil, y baja a bajo con una claramente sencilla. Los niveles por encima de alto (muy alto, máximo) gastan mucho límite: solo se usan si los eliges tú en la conversación."
+        hint="Medio por defecto. Puedes fijar otro nivel desde la conversación."
       >
         <Switch checked={policy.autoEffort !== false} onChange={(v) => save({ autoEffort: v })} />
       </Row>
       <div className="set-sub">Qué es difícil y qué es sencillo</div>
-      <p className="muted small crit-note">Decide el modelo y el razonamiento de cada mensaje. El lápiz enseña lo que lee Jev: añade tus casos para afinarlo.</p>
+      <p className="muted small crit-note">Estos criterios se usan en las pruebas manuales de Jev.</p>
       {TIERS.map((t) => (
         <CriterionRow
           key={t.id}
@@ -824,7 +819,6 @@ export function SettingsModal() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const jevInstalled = useApp((s) => !!s.jev?.installed)
   const [checking, setChecking] = useState(false)
   useEffect(() => {
     api.cli
@@ -899,19 +893,12 @@ export function SettingsModal() {
               <Row
                 label="Quién entiende el mensaje"
                 hint={
-                  settings.routerMode === 'jev'
-                    ? jevInstalled
-                      ? 'Jev, en tu Mac y sin cuota. Si no contesta a tiempo (1,2 s mientras escribes, 3 s al enviar; por ejemplo, mientras arranca), deciden las reglas.'
-                      : 'Jev aún no está instalado: hasta que lo instales, deciden las reglas.'
-                    : settings.routerMode === 'ai'
-                      ? 'Claude Haiku: entiende bien, pero tarda unos segundos por mensaje y consume un poco de cuota.'
-                      : 'Palabras clave: instantáneo pero no entiende la intención.'
+                  settings.routerMode === 'ai'
+                    ? 'Haiku elige el agente al enviar. Si falla, puedes reintentar o elegir un agente. La consulta consume cuota.'
+                    : 'Reglas decide en la app según la petición, el hilo y tus preferencias. Funciona sin cargar un modelo.'
                 }
               >
                 <div className="seg">
-                  <button className={settings.routerMode === 'jev' ? 'on' : ''} onClick={() => set({ routerMode: 'jev' })}>
-                    Jev (local)
-                  </button>
                   <button className={settings.routerMode === 'ai' ? 'on' : ''} onClick={() => set({ routerMode: 'ai' })}>
                     Claude Haiku
                   </button>
@@ -920,8 +907,8 @@ export function SettingsModal() {
                   </button>
                 </div>
               </Row>
-              <JevCard active={settings.routerMode === 'jev'} />
               <CategoriesSection settings={settings} set={set} />
+              <JevCard />
             </>
           )}
           {section === 'models' && (
