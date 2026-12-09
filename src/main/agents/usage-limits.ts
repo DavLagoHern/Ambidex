@@ -1,6 +1,66 @@
 import type { AgentLimits, ResetCreditOutcome } from '@shared/types'
+import { UsageRefresh } from './usage-refresh'
 import { ManagedProcess } from './runner'
 import { windowLabel } from './codex'
+
+export function claudeUsageRefresh(
+  read: () => Promise<AgentLimits>, previous: () => AgentLimits | undefined, save: (limits: AgentLimits) => void
+) {
+  return new UsageRefresh(async () => {
+    const started = Date.now()
+    try { save(await read()) }
+    catch (error) {
+      const last = previous()
+      if (last && last.updatedAt > started) return
+      save({ ...(last ?? { agent: 'claude', windows: [], updatedAt: 0 }), refreshError: error instanceof Error ? error.message : String(error) })
+    }
+  })
+}
+
+// get_usage es una solicitud de control del CLI. No se envía ningún mensaje de usuario.
+export function fetchClaudeLimits(bin: string, cwd: string, env: NodeJS.ProcessEnv): Promise<AgentLimits> {
+  const requestId = 'ambidex-quota'
+  return new Promise((resolve, reject) => {
+    const proc = new ManagedProcess({
+      bin, cwd, env, keepOpen: true,
+      args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+        '--no-session-persistence', '--strict-mcp-config', '--tools', '', '--settings', '{"disableAllHooks":true}']
+    }, {
+      onStderr: () => {},
+      onStdout: line => {
+        let message
+        try { message = JSON.parse(line) } catch { return }
+        const reply = message.response
+        if (message.type !== 'control_response' || reply?.request_id !== requestId) return
+        const usage = reply.response
+        const limits = usage?.rate_limits
+        const rows: any[] = Array.isArray(limits?.limits) ? limits.limits : []
+        const windows = rows.flatMap(row => {
+          const label = row?.kind === 'session' ? '5 h' : row?.kind === 'weekly_all' ? 'Semana' :
+            row?.kind === 'weekly_scoped' && row.scope?.model?.display_name ? 'Semana ' + row.scope.model.display_name : undefined
+          const percent = row?.percent_precise ?? row?.percent
+          if (!label || !Number.isFinite(percent) || percent < 0 || percent > 100) return []
+          const reset = Date.parse(row.resets_at)
+          return [{ label, usedPercent: Math.round(percent), resetsAt: Number.isFinite(reset) ? Math.floor(reset / 1000) : undefined }]
+        })
+        if (reply.subtype === 'success' && windows.length) {
+          resolve({ agent: 'claude', source: 'live', updatedAt: Date.now(), windows, plan: usage.subscription_type ?? undefined })
+        } else reject(new Error('Claude Code no ha comunicado la cuota de esta cuenta'))
+        clearTimeout(timer)
+        void proc.cancel(500)
+      }
+    })
+    const timer = setTimeout(() => {
+      reject(new Error('Claude Code no respondió a la consulta de cuota'))
+      void proc.cancel(500)
+    }, 12000)
+    void proc.done.then(() => {
+      clearTimeout(timer)
+      reject(new Error('Claude Code cerró la consulta sin devolver la cuota'))
+    })
+    proc.write(JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n')
+  })
+}
 
 export function parseAccountLimits(result: any, now = Date.now()): AgentLimits {
   const bucket = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits

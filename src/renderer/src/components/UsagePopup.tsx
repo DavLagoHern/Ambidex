@@ -89,7 +89,7 @@ export function UsagePopup({ onClose }: { onClose: () => void }) {
               </div>
             }) : <p className="small muted">Sin datos de uso disponibles.</p>}
             <p className="small muted usage-source">
-              {agent === 'claude' ? 'Fuente: eventos de Claude Code. Se actualiza al ejecutar Claude.' : data?.source === 'live' ? 'Fuente: consulta directa a la cuenta de Codex.' : 'Fuente: última lectura guardada de Codex; puede estar desactualizada.'}
+              {data?.source === 'live' ? `Fuente: consulta directa a la cuenta de ${AGENT_NAMES[agent]}.` : agent === 'claude' ? 'Fuente: última lectura recibida de Claude Code.' : 'Fuente: última lectura guardada de Codex; puede estar desactualizada.'}
               {!!data?.updatedAt && <> Última lectura: {new Date(data.updatedAt).toLocaleString()}.</>}
             </p>
             {data?.refreshError && <p className="small" role="status">No se pudo actualizar: {data.refreshError}. Se conserva la última lectura disponible.</p>}
@@ -106,7 +106,7 @@ export function UsagePopup({ onClose }: { onClose: () => void }) {
         })}
         {error && <p role="alert">{error}</p>}
         {notice && <p className="small" role="status">{notice}</p>}
-        <div className="modal-actions"><span className="small muted" role="status">{loading ? 'Consultando el uso de Codex…' : 'Codex: cada 30 min y al terminar cada respuesta. Claude: con sus ejecuciones.'}</span><button className="btn small" disabled={loading || resetting} onClick={refresh}>Actualizar Codex</button></div>
+        <div className="modal-actions"><span className="small muted" role="status">{loading ? 'Consultando las cuotas…' : 'Al abrir este panel se consulta la cuota de ambas cuentas.'}</span><button className="btn small" disabled={loading || resetting} onClick={refresh}>Actualizar</button></div>
       </section>
     </div>, document.body)
 }

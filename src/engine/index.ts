@@ -1,5 +1,5 @@
 /** Headless compatibility engine. No Electron or DOM dependency. Native services live in src-tauri. */
-import { consumeResetCredit, fetchAccountLimits } from '../main/agents/usage-limits'
+import { claudeUsageRefresh, consumeResetCredit, fetchAccountLimits, fetchClaudeLimits } from '../main/agents/usage-limits'
 import { UsageRefresh } from '../main/agents/usage-refresh'
 import { spawn } from 'child_process'
 import { randomUUID } from 'crypto'
@@ -155,6 +155,16 @@ function savedLimits(): Partial<Record<AgentId, AgentLimits>> {
   if (codex && (!all.codex || codex.updatedAt > all.codex.updatedAt)) all.codex = codex
   return all
 }
+const claudeUsage = claudeUsageRefresh(async () => {
+  const bin = resolveBin('claude', settings())
+  if (!bin) throw new Error('Claude Code no está instalado')
+  return fetchClaudeLimits(bin, homedir(), childEnv())
+}, () => store.getLimits().claude, value => {
+  if (quitting) return
+  store.saveLimits(value)
+  push('limits', value)
+})
+
 async function refreshAccountUsage() {
   if (quitting) return
   let value: AgentLimits
@@ -345,7 +355,7 @@ function handlers(): Handlers { return {
 'runs:log': (runId) => store.runLog(runId),
 'agents:info': (refresh) => (refresh || !agentInfo.length ? refreshAgents() : agentInfo),
 'agents:limits': async (refresh) => {
-      if (refresh) await usageRefresh.refresh()
+      if (refresh) await Promise.all([claudeUsage.refresh(), usageRefresh.refresh()])
       return savedLimits()
     },
 'agents:resetCredit': async (key) => {

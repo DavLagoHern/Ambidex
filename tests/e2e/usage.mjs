@@ -37,7 +37,7 @@ createRoot(document.getElementById('root')).render(<UsagePopup onClose={()=>{doc
   assert.equal(await claude.locator('.meter').count(), 0)
   assert.equal(await claude.getByText('96% disponible').count(), 0)
   await page.getByText('39% disponible', {exact:true}).waitFor()
-  await page.getByRole('button', {name:'Actualizar Codex'}).click()
+  await page.getByRole('button', {name:'Actualizar',exact:true}).click()
   if (await page.evaluate(()=>window.usageTest.calls.keys.length)!==0) throw Error('Canje automático inesperado')
   await page.getByRole('button',{name:'Usar un reinicio',exact:true}).click()
   await page.waitForSelector('text=Fallo de red simulado')

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { consumeResetCredit, fetchAccountLimits, parseAccountLimits } from '../src/main/agents/usage-limits'
+import { consumeResetCredit, fetchAccountLimits, fetchClaudeLimits, parseAccountLimits } from '../src/main/agents/usage-limits'
 import { parseRolloutLimits } from '../src/main/agents/codex'
 
 const dirs: string[] = []
@@ -14,6 +14,24 @@ function fakeCli(body: string) {
   writeFileSync(bin, `#!${process.execPath}\n${body}`); chmodSync(bin, 0o755)
   return { dir, bin }
 }
+
+describe('cuota de Claude', () => {
+  it('consulta solo get_usage y lee porcentajes ya expresados en base 100, incluido Fable', async () => {
+    const limits = [
+      { kind: 'session', percent: 25 }, { kind: 'weekly_all', percent: 95, resets_at: '2026-12-12T22:00:00Z' },
+      { kind: 'weekly_scoped', percent: 6, scope: { model: { display_name: 'Fable' } } }
+    ]
+    const { bin, dir } = fakeCli(`require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+      const msg = JSON.parse(line);
+      if (msg.type !== 'control_request' || msg.request.subtype !== 'get_usage') process.exit(1);
+      console.log(JSON.stringify({type:'control_response',response:{request_id:msg.request_id,subtype:'success',response:{rate_limits:{limits:${JSON.stringify(limits)}}}}}));
+    })`)
+    expect(await fetchClaudeLimits(bin, dir, process.env)).toMatchObject({ agent: 'claude', source: 'live', windows: [
+      { label: '5 h', usedPercent: 25 }, { label: 'Semana', usedPercent: 95, resetsAt: Date.parse('2026-12-12T22:00:00Z') / 1000 },
+      { label: 'Semana Fable', usedPercent: 6 }
+    ] })
+  })
+})
 
 describe('uso de la cuenta de Codex', () => {
   it('elige el bucket de Codex y conserva el porcentaje consumido', () => {

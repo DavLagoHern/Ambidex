@@ -1,4 +1,4 @@
-import { consumeResetCredit, fetchAccountLimits } from './agents/usage-limits'
+import { claudeUsageRefresh, consumeResetCredit, fetchAccountLimits, fetchClaudeLimits } from './agents/usage-limits'
 import { UsageRefresh } from './agents/usage-refresh'
 import { app, BrowserWindow, dialog, Menu, MenuItemConstructorOptions, nativeImage, nativeTheme, Notification, shell } from 'electron'
 import { execFile, spawn } from 'child_process'
@@ -115,6 +115,16 @@ function savedLimits(): Partial<Record<AgentId, AgentLimits>> {
   if (codex && (!all.codex || codex.updatedAt > all.codex.updatedAt)) all.codex = codex
   return all
 }
+
+const claudeUsage = claudeUsageRefresh(async () => {
+  const bin = resolveBin('claude', settings())
+  if (!bin) throw new Error('Claude Code no está instalado')
+  return fetchClaudeLimits(bin, homedir(), childEnv())
+}, () => store.getLimits().claude, value => {
+  if (quitting) return
+  store.saveLimits(value)
+  push('limits', value)
+})
 
 async function refreshAccountUsage() {
   if (quitting) return
@@ -674,7 +684,7 @@ function handlers(): Handlers {
 
     'agents:info': (refresh) => (refresh || !agentInfo.length ? refreshAgents() : agentInfo),
     'agents:limits': async (refresh) => {
-      if (refresh) await usageRefresh.refresh()
+      if (refresh) await Promise.all([claudeUsage.refresh(), usageRefresh.refresh()])
       return savedLimits()
     },
     'agents:resetCredit': async (key) => {
