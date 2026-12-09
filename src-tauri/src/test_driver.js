@@ -96,6 +96,33 @@
     await invoke('settings:save',{[agent+'Path']:context.normalPaths[agent+'Path']});
     await invoke('test:window',{width:1100,height:760});
   });
+  for (const mode of ['approval', 'multi-pending']) await check('Background agents in the chat: ' + mode, async () => {
+    await invoke('settings:save', { codexPath: context.backgroundPaths[mode] });
+    try {
+      const current = await invoke('sessions:create', project.id, { agent: 'codex', title: 'Subagentes ' + mode, permission: 'workspace-write' });
+      const run = await invoke('sessions:send', current.id, 'Delega el trabajo');
+      const row = await until(() => [...document.querySelectorAll('.chat-row')].find(el => el.textContent.includes(current.title)));
+      row.click();
+      const indicator = await until(() => [...document.querySelectorAll('.subagent-indicator')].find(el =>
+        el.querySelectorAll('.subagent-row.running').length === (mode === 'approval' ? 1 : 2) && el.textContent.includes('Codex')));
+      indicator.querySelector('summary').click();
+      if (mode === 'approval') {
+        await until(() => indicator.textContent.includes('Espera tu permiso'));
+        const card = await until(() => document.querySelector('.approval-pending'));
+        const allow = [...card.querySelectorAll('button')].find(b => b.textContent.includes('una vez'));
+        assert(allow, 'Missing approval action');
+        allow.click();
+        await until(() => indicator.textContent.includes('Terminado'));
+        await until(async () => (await invoke('sessions:messages', current.id)).some(i => i.type === 'assistant' && i.text.includes('Resultados revisados')));
+      } else {
+        await until(() => indicator.querySelectorAll('.subagent-row.running').length === 2);
+        indicator.querySelector('button').click();
+        await until(() => indicator.querySelectorAll('.subagent-row.cancelled').length === 2);
+      }
+      const expected = mode === 'approval' ? 'completed' : 'cancelled';
+      await until(async () => (await invoke('runs:recent', project.id, 30)).some(r => r.id === run.runId && r.status === expected));
+    } finally { await invoke('settings:save', { codexPath: context.normalPaths.codexPath }); }
+  });
   await check('Team shows a completed proposal while the other agent is working',async()=>{
     await invoke('settings:save',context.teamPaths);
     const teamThread=await invoke('threads:create',project.id);

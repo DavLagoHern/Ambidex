@@ -1,7 +1,7 @@
 import { cleanFileRef } from '@shared/images'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import type {
-  AgentId, ChatItem, DevScript, GitStatus, ProjectMeta, QueuedMessage, RouteDecision, RunInfo, SessionCreate, SessionMeta, SessionPatch, ThreadMeta
+  AgentId, ChatItem, DevScript, GitStatus, ProjectMeta, QueuedMessage, RouteDecision, RunInfo, SessionCreate, SessionMeta, SessionPatch, ThreadMeta, HistoryPatch
 } from '@shared/types'
 import type { OrchMode, OrchStart, Orchestration, PlanTask } from '@shared/orchestrator'
 import { AGENT_NAMES } from '@shared/types'
@@ -109,6 +109,8 @@ export interface ProjectState {
   pending: PendingSend[]
   orchs: Record<string, Orchestration>
   target: Target
+  // «Responder» en un turno: el próximo mensaje va directo a ese agente, sin pasar por Jev (solo una vez)
+  replyTo: AgentId | null
   teamMode: OrchMode
   // conversación abierta en el panel lateral (pasos del equipo)
   drawer: string | null
@@ -236,6 +238,7 @@ export class ProjectStore {
       pending: [],
       orchs: {},
       target: 'auto',
+      replyTo: null,
       teamMode: getApp().settings?.orchMode ?? 'C',
       drawer: null,
       web: { open: false, tabs: [], active: null },
@@ -851,6 +854,11 @@ export class ProjectStore {
   focusThread = (id: string) => {
     this.set((s) => ({ activeThread: id, agentView: 'auto', drawer: null }))
     this.loadThread(id)
+  }
+
+  async updateThread(id: string, patch: HistoryPatch) {
+    const t = await attempt(() => api.threads.update(id, patch))
+    if (t) this.upsertThread(t)
   }
 
   async renameThread(id: string, title: string) {

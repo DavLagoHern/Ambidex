@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENTS, AGENT_NAMES } from '@shared/types'
+import { AGENTS, AGENT_NAMES, limitWindowState } from '@shared/types'
 import { api } from '../lib/api'
 import { setApp, useApp } from '../lib/app-store'
 import { untilText } from '../lib/utils'
@@ -75,11 +75,17 @@ export function UsagePopup({ onClose }: { onClose: () => void }) {
           return <section key={agent} className="usage-agent">
             <div className="row gap"><AgentLogo agent={agent} size={16} /><b>{AGENT_NAMES[agent]}</b>{data?.plan && <span className="badge">{data.plan}</span>}</div>
             {data?.windows.length ? data.windows.map((w) => {
-              const expired = !!w.resetsAt && w.resetsAt * 1000 <= now
+              const state = limitWindowState(data, w, now)
+              if (state !== 'current') return <div className="usage-window" key={w.label}>
+                <div className="row gap"><span>{w.label}</span><span className="muted small">{
+                  state === 'historical' ? `Última lectura: ${w.usedPercent}% consumido${data.updatedAt ? ' · ' + new Date(data.updatedAt).toLocaleString() : ''}` :
+                  state === 'expired' ? 'Ventana vencida · pendiente de nueva lectura' : 'Pendiente de nueva lectura'
+                }</span></div>
+              </div>
               return <div className="usage-window" key={w.label}>
                 <div className="row gap"><span>{w.label}</span><b>{w.usedPercent}% consumido</b><span className="muted small">{Math.max(0, 100 - w.usedPercent)}% disponible</span></div>
                 <div className="meter"><span className={`meter-fill ${w.usedPercent >= 85 ? 'hot' : w.usedPercent >= 60 ? 'warm' : ''}`} style={{ width: `${Math.max(0, Math.min(100, w.usedPercent))}%` }} /></div>
-                <div className="small muted">{w.resetsAt ? expired ? 'Ventana vencida; pendiente de una nueva lectura' : `Se reinicia en ${untilText(w.resetsAt)} · ${new Date(w.resetsAt * 1000).toLocaleString()}` : 'Reinicio no comunicado'}</div>
+                <div className="small muted">{w.resetsAt ? `Se reinicia en ${untilText(w.resetsAt)} · ${new Date(w.resetsAt * 1000).toLocaleString()}` : 'Reinicio no comunicado'}</div>
               </div>
             }) : <p className="small muted">Sin datos de uso disponibles.</p>}
             <p className="small muted usage-source">
@@ -100,7 +106,7 @@ export function UsagePopup({ onClose }: { onClose: () => void }) {
         })}
         {error && <p role="alert">{error}</p>}
         {notice && <p className="small" role="status">{notice}</p>}
-        <div className="modal-actions"><span className="small muted" role="status">{loading ? 'Consultando el uso de Codex…' : 'Codex: cada 30 min y al terminar cada respuesta. Claude: con sus ejecuciones.'}</span><button className="btn small" disabled={loading || resetting} onClick={refresh}>Actualizar</button></div>
+        <div className="modal-actions"><span className="small muted" role="status">{loading ? 'Consultando el uso de Codex…' : 'Codex: cada 30 min y al terminar cada respuesta. Claude: con sus ejecuciones.'}</span><button className="btn small" disabled={loading || resetting} onClick={refresh}>Actualizar Codex</button></div>
       </section>
     </div>, document.body)
 }

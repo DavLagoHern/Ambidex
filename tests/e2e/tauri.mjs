@@ -31,6 +31,7 @@ const shell=join(dir,'shell');writeFileSync(shell,'#!/bin/sh\nexec /bin/zsh -f -
 const fake = {}
 const approvalPaths = {}
 const teamPaths = {}
+const backgroundPaths = {}
 for (const agent of ['claude','codex']) {
   const path = join(dir,agent)
   const version = agent==='claude'?'Claude 2.1.316':'codex-cli 0.155.1'
@@ -46,6 +47,13 @@ for (const agent of ['claude','codex']) {
   const teamPath=join(dir,agent+'-team')
   writeFileSync(teamPath,`#!/bin/sh\nif [ "$1" = "--version" ] || [ "$1" = "auth" ] || [ "$1" = "login" ] || [ "$1" = "debug" ]; then exec ${quote(path)} "$@"; fi\nexport FAKE_MODE=orch\nexport FAKE_PROPOSAL_DELAY_CLAUDE_MS=2400\nexec ${quote(process.execPath)} ${quote(fakeCli)} "$@"\n`,{mode:0o755})
   teamPaths[agent+'Path']=teamPath
+}
+const backgroundFixture = join(dir, 'fake-codex-background.mjs')
+copyFileSync(join(cwd, 'tests/fixtures/fake-codex-background.mjs'), backgroundFixture)
+for (const mode of ['approval', 'multi-pending']) {
+  const path = join(dir, 'codex-background-' + mode)
+  writeFileSync(path, `#!/bin/sh\ncase "$1" in --version|auth|login|debug) exec ${quote(fake.codexPath)} "$@" ;; esac\nexport FAKE_BACKGROUND_MODE=${quote(mode)}\nexec ${quote(process.execPath)} ${quote(backgroundFixture)} "$@"\n`, { mode: 0o755 })
+  backgroundPaths[mode] = path
 }
 const env = {...process.env,AMBIDEX_USER_DATA:data,AMBIDEX_TEST:'1',FAKE_HOLD_MS:'400',FAKE_MODE:'replay',FAKE_CLAUDE_FOREGROUND_TASKS:'1'}
 // Seed with the same engine used by the desktop host, then close it before opening the app.
@@ -70,7 +78,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const report=join(dir,'report.json')
 const context={root,reviewPath,url:`http://127.0.0.1:${server.address().port}`,png:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aM1sAAAAASUVORK5CYII='}
 const binary=process.env.E2E_APP||join(cwd,'src-tauri/target/debug/ambidex')
-context.approvalPaths=approvalPaths;context.normalPaths=fake;context.teamPaths=teamPaths
+context.backgroundPaths=backgroundPaths;context.approvalPaths=approvalPaths;context.normalPaths=fake;context.teamPaths=teamPaths
 assert(existsSync(binary),'Build first: npm run build:assets && cargo build --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml')
 // Launch a proper .app through Launch Services. Unbundled macOS WebKit views can suspend timers
 // when another test panel takes focus, which makes a long UI test wait indefinitely.
@@ -102,7 +110,7 @@ try {
   assert(existsSync(report),'Native test produced no report. '+(existsSync(report+'.progress')?readFileSync(report+'.progress','utf8'):'No progress')+logs+'\n'+(existsSync(join(data,'logs/engine.log'))?readFileSync(join(data,'logs/engine.log'),'utf8'):''))
   result=JSON.parse(readFileSync(report,'utf8'))
   for(const test of result.results)console.log(`${test.ok?'✓':'✗'} ${test.name}${test.ok?` (${test.ms} ms)`:'\n'+test.error}`)
-  assert(result.results.length===20,'Not all native checks ran')
+  assert(result.results.length===22,'Not all native checks ran')
   assert(result.results.every(t=>t.ok),'Some native tests failed. '+logs)
   console.log('All native WebKit integration checks passed.')
 } finally {

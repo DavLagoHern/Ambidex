@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ClaudeLiveProcess } from '../src/main/agents/claude-live'
 import { isAlive } from '../src/main/agents/runner'
 import { cleanupTmp, tmpDir } from './helpers'
+import { waitFor } from './helpers'
 
 const active: ClaudeLiveProcess[] = []
 afterEach(async () => { await Promise.all(active.splice(0).map(p => p.cancel(50))); cleanupTmp() })
@@ -22,9 +23,24 @@ describe('finalización de Claude por stdio', () => {
     const { process, output } = run(mode)
     const exit = await process.done
     expect(exit).toMatchObject({ code: 0, cancelled: false })
-    expect(output.filter(o => o.type === 'result')).toEqual([expect.objectContaining({ usage: { input_tokens: 20 } })])
+    expect(output.filter(o => o.type === 'result')).toEqual([expect.objectContaining({ usage: { input_tokens: mode.includes('task') ? 30 : 20 } })])
     expect(process.inputOpen).toBe(false)
     expect(isAlive(process.pid!)).toBe(false)
+  })
+  it('mantiene la entrada abierta entre el aviso y la respuesta que lo procesa', async () => {
+    const { process, output } = run('completed-task')
+    await waitFor(() => output.some(o => o.subtype === 'task_notification'))
+    expect(process.inputOpen).toBe(true)
+    expect(output.some(o => o.type === 'result')).toBe(false)
+    await process.done
+    expect(output.some(o => o.message?.content?.[0]?.text?.includes('revisado'))).toBe(true)
+  })
+  it('se puede cancelar mientras espera la continuación', async () => {
+    const { process, output } = run('completed-task')
+    await waitFor(() => output.some(o => o.subtype === 'task_notification'))
+    await process.cancel(50)
+    expect((await process.done).cancelled).toBe(true)
+    expect(output.some(o => o.type === 'result')).toBe(false)
   })
   it('termina un CLI que ignora EOF y SIGTERM después del resultado confirmado', async () => {
     const { process, output } = run('ignore-eof')

@@ -19,6 +19,7 @@ export interface CodexApprovalRequest {
   params: Record<string, unknown>
   // fileChange/requestApproval no contiene el parche: llega en item/started.
   item?: Record<string, unknown>
+  subagent?: string
 }
 
 export interface CodexPermissionProfile {
@@ -58,7 +59,7 @@ export function approvalFromCodex(request: CodexApprovalRequest, fallbackCwd: st
   return {
     nativeId: request.id, kind: network ? 'network' : isCommand ? 'command' : isPermissions ? 'permissions' : 'file',
     title: network ? `Acceso de red a ${network.host ?? 'un destino'}` : isCommand ? 'Ejecutar un comando' : isPermissions ? 'Permisos adicionales para este turno' : 'Cambiar archivos',
-    tool: isCommand ? 'Terminal' : undefined, command, cwd, paths,
+    tool: isCommand ? 'Terminal' : undefined, command, cwd, paths, subagent: request.subagent,
     reason: typeof p.reason === 'string' ? p.reason : isPermissions ? JSON.stringify(p.permissions, null, 2) : undefined,
     // Los cambios de archivos y las concesiones de red se revisan cada vez.
     grantKey: isCommand && command && !network && (!p.kind || p.kind === 'command')

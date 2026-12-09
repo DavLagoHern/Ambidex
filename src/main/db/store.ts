@@ -181,14 +181,16 @@ export class Store {
       messageCount: r.message_count ?? 0,
       running: false,
       threadId: r.thread_id ?? undefined,
-      orchestrationId: r.orchestration_id ?? undefined
+      orchestrationId: r.orchestration_id ?? undefined,
+      pinnedAt: r.pinned_at ?? undefined,
+      archived: r.archived ? true : undefined
     }
   }
 
   private sessionSelect = `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.type = 'user') AS message_count FROM sessions s`
 
   listSessions(projectId: string): SessionMeta[] {
-    return (this.db.prepare(`${this.sessionSelect} WHERE s.project_id = ? AND s.archived = 0 ORDER BY s.updated_at DESC`).all(projectId) as Row[]).map(
+    return (this.db.prepare(`${this.sessionSelect} WHERE s.project_id = ? ORDER BY s.updated_at DESC`).all(projectId) as Row[]).map(
       (r) => this.toSession(r)
     )
   }
@@ -230,7 +232,10 @@ export class Store {
   private toThread(r: Row): ThreadMeta {
     const sessions: Partial<Record<AgentId, string>> = {}
     for (const s of this.db.prepare('SELECT id, agent FROM sessions WHERE thread_id = ? ORDER BY created_at').all(r.id) as Row[]) sessions[s.agent as AgentId] = s.id
-    return { id: r.id, projectId: r.project_id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at, sessions }
+    return {
+      id: r.id, projectId: r.project_id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at, sessions,
+      pinnedAt: r.pinned_at ?? undefined, archived: r.archived ? true : undefined
+    }
   }
 
   createThread(projectId: string, title = 'Nueva conversación', now = Date.now()): ThreadMeta {
@@ -248,10 +253,14 @@ export class Store {
     return (this.db.prepare('SELECT * FROM threads WHERE project_id = ? ORDER BY updated_at DESC').all(projectId) as Row[]).map((r) => this.toThread(r))
   }
 
-  updateThread(id: string, patch: { title?: string; updatedAt?: number }): ThreadMeta {
+  updateThread(id: string, patch: { title?: string; updatedAt?: number; pinned?: boolean; archived?: boolean }): ThreadMeta {
     const cur = this.getThread(id)
     if (!cur) throw new Error('Conversación no encontrada')
-    this.db.prepare('UPDATE threads SET title = ?, updated_at = ? WHERE id = ?').run(patch.title?.trim() || cur.title, patch.updatedAt ?? cur.updatedAt, id)
+    const pinnedAt = patch.pinned === undefined ? (cur.pinnedAt ?? null) : patch.pinned ? (cur.pinnedAt ?? Date.now()) : null
+    const archived = patch.archived === undefined ? cur.archived : patch.archived
+    this.db
+      .prepare('UPDATE threads SET title = ?, updated_at = ?, pinned_at = ?, archived = ? WHERE id = ?')
+      .run(patch.title?.trim() || cur.title, patch.updatedAt ?? cur.updatedAt, pinnedAt, archived ? 1 : 0, id)
     return this.getThread(id)!
   }
 
@@ -504,7 +513,7 @@ export class Store {
     const has = (k: string) => Object.prototype.hasOwnProperty.call(patch, k)
     this.db
       .prepare(
-        `UPDATE sessions SET title = ?, model = ?, effort = ?, permission = ?, agent_session_id = ?, totals = ?, updated_at = ? WHERE id = ?`
+        `UPDATE sessions SET title = ?, model = ?, effort = ?, permission = ?, agent_session_id = ?, totals = ?, updated_at = ?, pinned_at = ?, archived = ? WHERE id = ?`
       )
       .run(
         patch.title?.trim() || cur.title,
@@ -514,6 +523,8 @@ export class Store {
         nil(patch.agentSessionId ?? cur.agentSessionId),
         JSON.stringify(patch.totals ?? cur.totals),
         patch.updatedAt ?? cur.updatedAt,
+        has('pinned') ? (patch.pinned ? (cur.pinnedAt ?? Date.now()) : null) : nil(cur.pinnedAt),
+        has('archived') ? (patch.archived ? 1 : 0) : cur.archived ? 1 : 0,
         id
       )
     return this.getSession(id)!

@@ -1,11 +1,14 @@
 import { killGroup, ManagedProcess, type AgentProcess, type ExitInfo, type ProcessHandlers, type ProcessSpec } from './runner'
 import { parseJson, short, type RunRequest } from './types'
+import type { BackgroundAgent } from '@shared/types'
 
 export class ClaudeLiveProcess implements AgentProcess {
   private proc: ManagedProcess
   private waiting = new Map<string, AbortController>()
   private background = new Set<string>()
   private finishedTasks = new Set<string>()
+  private agents = new Map<string, BackgroundAgent>()
+  private taskRuns = new Map<string, string>()
   private result?: string
   private cancelled = false
   private closing = false
@@ -49,6 +52,7 @@ export class ClaudeLiveProcess implements AgentProcess {
   cancel(graceMs?: number) {
     this.clearExitTimers()
     this.cancelled = true; this.closing = true; this.expire('cancelled')
+    for (const agent of this.agents.values()) if (agent.status === 'running') this.publishTask(agent.id, 'cancelled')
     return this.proc.cancel(graceMs)
   }
 
@@ -80,21 +84,39 @@ export class ClaudeLiveProcess implements AgentProcess {
 
   private taskId(task: any): string | undefined {
     if (typeof task === 'string') return task
+    // Un mismo subagente puede reanudarse: cada ejecución tiene su propio run_id.
+    if (typeof task?.run_id === 'string') return task.run_id
     const id = task?.task_id ?? task?.taskId ?? task?.id
-    return typeof id === 'string' ? id : undefined
+    return typeof id === 'string' ? this.taskRuns.get(id) ?? id : undefined
   }
 
   private taskFinished(status: unknown) {
     return typeof status === 'string' && ['completed', 'done', 'failed', 'error', 'stopped', 'cancelled', 'canceled', 'killed'].includes(status)
   }
 
+  private publishTask(id: string, status: BackgroundAgent['status'], task?: any) {
+    const previous = this.agents.get(id)
+    const agent: BackgroundAgent = { id, label: previous?.label ?? task?.description ?? task?.task_id ?? id,
+      kind: previous?.kind ?? (/bash|monitor|mcp/i.test(task?.task_type ?? '') ? 'task' : 'agent'), status }
+    this.agents.set(id, agent)
+    this.handlers.onBackgroundAgent?.(agent)
+  }
+
   private trackTasks(d: any) {
     if (d.type !== 'system') return
+    if (d.subtype === 'task_started' && typeof d.task_id === 'string' && typeof d.run_id === 'string') this.taskRuns.set(d.task_id, d.run_id)
     const id = this.taskId(d)
     if (d.subtype === 'task_notification' && id && this.taskFinished(d.status)) {
+      // El aviso despierta al agente: todavía falta su respuesta al resultado.
+      // No cerrar stdin usando el result del turno que dejó la tarea esperando.
+      if (this.background.has(id) && !this.finishedTasks.has(id)) this.result = undefined
+      if (this.agents.has(id)) this.publishTask(id, d.status === 'completed' || d.status === 'done' ? 'completed' : d.status === 'failed' || d.status === 'error' ? 'failed' : 'cancelled', d)
       this.finishedTasks.add(id); this.background.delete(id)
     } else if (d.subtype === 'task_started' && id && d.is_backgrounded !== false && !this.finishedTasks.has(id)) {
       this.background.add(id)
+      this.publishTask(id, 'running', d)
+    } else if (d.subtype === 'task_started' && id && d.is_backgrounded === false && !this.finishedTasks.has(id)) {
+      this.publishTask(id, 'running', d)
     } else if (d.subtype === 'background_tasks_changed') {
       const tasks = Array.isArray(d.tasks) ? d.tasks : Array.isArray(d.background_tasks) ? d.background_tasks : null
       if (!tasks) return
@@ -102,9 +124,16 @@ export class ClaudeLiveProcess implements AgentProcess {
       for (const task of tasks) {
         const key = this.taskId(task)
         if (!key) continue
-        if (this.taskFinished(task?.status)) this.finishedTasks.add(key)
-        else if (!this.finishedTasks.has(key)) active.add(key)
+        if (this.taskFinished(task?.status)) {
+          this.finishedTasks.add(key)
+          if (this.agents.has(key)) this.publishTask(key, task.status === 'failed' || task.status === 'error' ? 'failed' : task.status === 'stopped' || task.status === 'cancelled' ? 'cancelled' : 'completed')
+        }
+        else if (!this.finishedTasks.has(key)) {
+          active.add(key)
+          if (!this.background.has(key)) this.publishTask(key, 'running', task)
+        }
       }
+      for (const key of this.background) if (!active.has(key) && this.agents.get(key)?.status === 'running') this.publishTask(key, 'completed')
       this.background = active
     }
   }
@@ -125,7 +154,7 @@ export class ClaudeLiveProcess implements AgentProcess {
       nativeId: id, kind: (tool === 'Bash' ? 'command' : paths.length ? 'file' : 'tool') as 'command' | 'file' | 'tool',
       title: tool === 'Bash' ? 'Ejecutar un comando' : `Permitir ${tool}`, tool, command,
       cwd: this.req.cwd, paths, reason: typeof request.decision_reason === 'string' ? request.decision_reason : short(input, 2000),
-      subagent: typeof request.agent_id === 'string' ? request.agent_id : undefined,
+      subagent: typeof request.agent_id === 'string' ? this.taskRuns.get(request.agent_id) ?? request.agent_id : undefined,
       grantKey: rules.length ? JSON.stringify(['claude', tool, input, this.req.cwd]) : undefined,
       claudeRules: rules
     }
@@ -159,7 +188,12 @@ export class ClaudeLiveProcess implements AgentProcess {
       this.maybeFinish(); return
     }
     this.trackTasks(d)
-    if (d.type === 'result') { this.result = line; this.maybeFinish(); return }
+    if (d.type === 'result') {
+      // Claude agrupa notificaciones y puede emitir resultados vacíos antes de
+      // la respuesta que las procesa. Esos recibos no terminan la ejecución.
+      if (d.origin?.kind === 'task-notification' && d.num_turns === 0 && !d.is_error) return
+      this.result = line; this.maybeFinish(); return
+    }
     this.handlers.onStdout(line)
     this.maybeFinish()
   }

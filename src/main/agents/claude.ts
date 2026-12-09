@@ -9,7 +9,9 @@ const WINDOW_LABELS: Record<string, string> = {
   five_hour: '5 h',
   seven_day: 'Semana',
   seven_day_opus: 'Semana Opus',
-  seven_day_sonnet: 'Semana Sonnet'
+  seven_day_sonnet: 'Semana Sonnet',
+  seven_day_fable: 'Semana Fable',
+  fable: 'Fable'
 }
 
 const CLAUDE_MODES: ClaudeMode[] = ['plan', 'acceptEdits', 'auto', 'bypassPermissions', 'dontAsk', 'manual']
@@ -110,11 +112,12 @@ export const claudeAdapter: Adapter = {
             break
           case 'rate_limit_event': {
             const info = d.rate_limit_info || {}
-            const windows: LimitWindow[] = Object.entries(info.unifiedWindows || {}).map(([k, w]: [string, any]) => ({
-              label: WINDOW_LABELS[k] || k,
-              usedPercent: Math.round((w?.utilization ?? 0) * 100),
-              resetsAt: w?.resetsAt
-            }))
+            const windows: LimitWindow[] = Object.entries(info.unifiedWindows || {}).flatMap(([key, window]: [string, any]) => {
+              const usage = window?.utilization
+              if (!Number.isFinite(usage) || usage < 0 || usage > 1) return []
+              return [{ label: WINDOW_LABELS[key] || key, usedPercent: Math.round(usage * 100), resetsAt: window.resetsAt }]
+            })
+            if (!windows.length) break
             const limits: AgentLimits = { agent: 'claude', source: 'stream', windows, status: info.status, updatedAt: Date.now() }
             out.push({ kind: 'limits', limits })
             break

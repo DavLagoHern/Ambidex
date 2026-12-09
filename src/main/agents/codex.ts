@@ -111,7 +111,7 @@ export function parseRolloutLimits(text: string, mtime: number): AgentLimits | u
   if (!rl) return undefined
   const windows: LimitWindow[] = []
   for (const w of [rl.primary, rl.secondary])
-    if (w) windows.push({ label: windowLabel(w.window_minutes), usedPercent: Math.round(w.used_percent ?? 0), resetsAt: w.resets_at })
+    if (Number.isFinite(w?.used_percent)) windows.push({ label: windowLabel(w.window_minutes), usedPercent: Math.round(w.used_percent), resetsAt: w.resets_at })
   const recordedAt = typeof d.timestamp === 'string' ? Date.parse(d.timestamp) : NaN
   return { agent: 'codex', source: 'session', windows, plan: rl.plan_type, status: rl.rate_limit_reached_type ? 'limit_reached' : 'allowed', updatedAt: Number.isFinite(recordedAt) ? recordedAt : mtime }
 }

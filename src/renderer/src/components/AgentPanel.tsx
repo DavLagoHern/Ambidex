@@ -9,7 +9,9 @@ import {
 } from './chat/parts'
 import { UnifiedChat } from './chat/UnifiedChat'
 import { AgentLogo, Icon } from './Icons'
+import { groupHistory } from '@shared/history'
 import { HistoryRail, PinHistoryButton, useHistoryPin } from './chat/HistoryRail'
+import { SubagentIndicator } from './chat/SubagentIndicator'
 
 const SUGGESTIONS = [
   'Explícame la arquitectura de este proyecto',
@@ -105,9 +107,8 @@ function SessionHeader({ agent, session, compact }: { agent: AgentId; session?: 
   const workspace = useStore((s) => s.workspace)
   const info = useApp((s) => s.agentInfo.find((a) => a.agent === agent))
   const [open, setOpen] = useState(false)
-  const list = Object.values(sessions)
-    .filter((s) => s.agent === agent && !s.threadId && !s.orchestrationId)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  const grouped = groupHistory(Object.values(sessions).filter((s) => s.agent === agent && !s.threadId && !s.orchestrationId))
+  const list = [...grouped.pinned, ...grouped.recent]
   const t = session?.totals
 
   return (
@@ -233,6 +234,7 @@ function Composer({ agent, compact }: { agent: AgentId; compact?: boolean }) {
         />
         <div className="composer-bar">
           <AgentPills agent={agent} session={session} compact={compact} />
+          <SubagentIndicator key={session?.id} sessions={[session]} />
           <ContextChip />
           <span style={{ flex: 1 }} />
           {att.button}
@@ -274,10 +276,19 @@ function WithHistory({ agent, activeId, children }: { agent: AgentId; activeId?:
   const list = Object.values(sessions)
     .filter((s) => s.agent === agent && !s.threadId && !s.orchestrationId)
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt, running: s.running, badge: s.worktree?.branch }))
+    .map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt, running: s.running, badge: s.worktree?.branch, pinnedAt: s.pinnedAt, archived: s.archived }))
   return (
     <div className="chat-with-history">
-      <HistoryRail label="Historial" items={list} activeId={activeId} onNew={() => ps.newSession(agent)} onPick={(id) => ps.focusSession(id)} />
+      <HistoryRail
+        label="Historial"
+        items={list}
+        activeId={activeId}
+        onNew={() => ps.newSession(agent)}
+        onPick={(id) => ps.focusSession(id)}
+        onRename={(id, title) => ps.updateSession(id, { title })}
+        onPin={(id, pinned) => ps.updateSession(id, { pinned })}
+        onArchive={(id, archived) => ps.updateSession(id, { archived })}
+      />
       {children}
     </div>
   )

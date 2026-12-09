@@ -13,7 +13,10 @@ import {
   useModelLabel, Working
 } from './parts'
 import { TeamCard } from './TeamCard'
+import { groupHistory } from '@shared/history'
 import { HistoryRail, PinHistoryButton, useHistoryPin } from './HistoryRail'
+import { subagentsForTurn } from '@shared/background-agents'
+import { SubagentIndicator } from './SubagentIndicator'
 
 interface Turn {
   kind: 'turn'
@@ -98,7 +101,7 @@ function TurnView({ t }: { t: Turn }) {
           <AgentLogo agent={s.agent} size={14} /> <b>{AGENT_NAMES[s.agent]}</b>
         </div>
         <TurnItems items={t.items} session={s} done={!(t.last && s.running)} />
-        {t.last && s.running ? <Working session={s} /> : <TurnUndo sessionId={s.id} at={t.user.at} answer={finalAnswer(t.items)} />}
+        {t.last && s.running ? <Working session={s} /> : <TurnUndo sessionId={s.id} at={t.user.at} answer={finalAnswer(t.items)} replyAgent={s.agent} />}
       </div>
     </div>
   )
@@ -167,7 +170,7 @@ function EmptyUnified({ onPick }: { onPick: (text: string, target?: Target) => v
         <div className="how-item">
           <Icon.workflow size={15} />
           <div>
-            <b>Equipo</b> para tareas grandes: se reparten el trabajo, cada uno en su rama, se revisan entre ellos y tú apruebas el resultado.
+            Usa <b>Equipo</b> cuando quieras que Claude y Codex trabajen juntos. Por ejemplo, uno implementa una migración y el otro revisa que los datos se conserven. Tú apruebas los cambios.
           </div>
         </div>
       </div>
@@ -197,7 +200,13 @@ let lastWarm = 0
 
 function UnifiedComposer({ threadId }: { threadId: string | null }) {
   const ps = usePS()
-  const target = useStore((s) => s.target)
+  const chosen = useStore((s) => s.target)
+  // «Responder» manda el próximo mensaje a ese agente sin pasar por Jev; luego vuelve a lo elegido
+  const replyTo = useStore((s) => s.replyTo)
+  const target: Target = replyTo && chosen !== 'team' ? replyTo : chosen
+  useEffect(() => {
+    if (replyTo) ps.set({ replyTo: null })
+  }, [threadId])
   const teamMode = useStore((s) => s.teamMode)
   const thread = useStore((s) => (threadId ? s.threads[threadId] : undefined))
   const claudeSession = useStore((s) => (thread?.sessions.claude ? s.sessions[thread.sessions.claude] : undefined))
@@ -240,12 +249,14 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
   // con un agente trabajando, el mensaje va a la cola y desde allí eliges a quién va (o lo reparte Jev)
   const busy = target === 'auto' ? !!(claudeSession?.running || codexSession?.running) : !!session?.running
   const worker: AgentId | undefined = target === 'auto' ? (claudeSession?.running ? 'claude' : codexSession?.running ? 'codex' : undefined) : agent ?? undefined
+  const directToPrincipal = !!worker && [claudeSession, codexSession].some(s => s?.agent === worker && s.running && subagentsForTurn(s.items ?? []).some(a => a.status === 'running'))
   const send = (separate = false) => {
     const msg = messageText(text, att.paths)
     if (!msg) return
     if (target === 'team' && att.count) toast('El equipo trabaja con texto: las imágenes no se le envían', 'info')
     const pick = (k: 'model' | 'effort') => Object.fromEntries(Object.entries(pins).flatMap(([a, p]) => (p?.[k] ? [[a, p[k]]] : [])))
     ps.sendUnified(msg, target, target === 'team' ? undefined : att.paths, pick('model'), pick('effort'), { separate })
+    if (replyTo) ps.set({ replyTo: null })
     setText('')
     att.clear()
   }
@@ -255,6 +266,17 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
     <div className={`composer ${drop.over ? 'drop' : ''} ${target === 'team' ? 'team' : ''}`} {...drop.handlers}>
       {mentions.popup}
       <div className="composer-box">
+        {replyTo && target === replyTo && (
+          <div className={`reply-to agent-${replyTo}`}>
+            <Icon.back size={12} />
+            <span>
+              Respondiendo a <b>{AGENT_NAMES[replyTo]}</b> · sin pasar por Jev
+            </span>
+            <button className="icon-btn" title="Cancelar: vuelve a decidir Jev (Esc)" onClick={() => ps.set({ replyTo: null })}>
+              <Icon.x size={12} />
+            </button>
+          </div>
+        )}
         {att.strip}
         <textarea
           ref={ta}
@@ -265,7 +287,7 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
             target === 'team'
               ? 'Describe la tarea para el equipo: qué quieres conseguir, alcance y criterios…'
               : busy
-                ? `${worker ? AGENT_NAMES[worker] : 'El agente'} está trabajando: tu mensaje irá a la cola y desde allí eliges a quién va`
+                ? directToPrincipal ? `Escribe a ${AGENT_NAMES[worker!]} mientras sus subagentes trabajan…` : `${worker ? AGENT_NAMES[worker] : 'El agente'} está trabajando: tu mensaje irá a la cola y desde allí eliges a quién va`
                 : 'Escribe a Claude y Codex…  @ ficheros o agentes · / tus prompts'
           }
           onChange={(e) => (setText(e.target.value), mentions.trackCaret())}
@@ -273,6 +295,7 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
           onClick={mentions.trackCaret}
           onKeyDown={(e) => {
             if (mentions.onKeyDown(e)) return
+            if (e.key === 'Escape' && replyTo) return ps.set({ replyTo: null })
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               send(e.metaKey || e.ctrlKey)
@@ -326,6 +349,7 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
               />
             )
           )}
+          <SubagentIndicator key={threadId} sessions={[claudeSession, codexSession]} />
           <ContextChip />
           <span style={{ flex: 1 }} />
           {target !== 'team' && att.button}
@@ -343,9 +367,9 @@ function UnifiedComposer({ threadId }: { threadId: string | null }) {
             className={`send-btn ${target === 'team' ? 'both' : agent ? `agent-${agent}` : 'both'}`}
             disabled={!text.trim() && !att.count}
             onClick={() => send()}
-            title={target === 'team' ? 'Encargar al equipo (↵)' : busy ? 'Poner en cola (↵)' : 'Enviar (↵)'}
+            title={target === 'team' ? 'Encargar al equipo (↵)' : busy ? directToPrincipal ? 'Enviar al agente principal (↵)' : 'Poner en cola (↵)' : 'Enviar (↵)'}
           >
-            {busy && target !== 'team' ? <Icon.clock size={14} /> : <Icon.up size={15} />}
+            {busy && !directToPrincipal && target !== 'team' ? <Icon.clock size={14} /> : <Icon.up size={15} />}
           </button>
         </div>
       </div>
@@ -359,26 +383,32 @@ function useThreadList() {
   const threads = useStore((s) => s.threads)
   const sessions = useStore((s) => s.sessions)
   const orchs = useStore((s) => s.orchs)
-  const list = Object.values(threads).sort((a, b) => b.updatedAt - a.updatedAt)
+  const all = Object.values(threads)
+  // el desplegable del título muestra fijadas y recientes; las archivadas solo en la columna del historial
+  const grouped = groupHistory(all)
+  const list = [...grouped.pinned, ...grouped.recent]
   const working = new Set(list.filter(t =>
     Object.values(t.sessions).some(id => id && sessions[id]?.running) ||
     Object.values(sessions).some(s => s.threadId === t.id && s.running) ||
     Object.values(orchs).some(o => o.threadId === t.id && ACTIVE_STATUSES.includes(o.status))
   ).map(t => t.id))
-  return { list, working }
+  return { list, all, working }
 }
 
 function ThreadRail() {
   const ps = usePS()
   const activeId = useStore((s) => s.activeThread)
-  const { list, working } = useThreadList()
+  const { all: list, working } = useThreadList()
   return (
     <HistoryRail
       label="Historial"
-      items={list.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt, running: working.has(t.id) }))}
+      items={list.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt, running: working.has(t.id), pinnedAt: t.pinnedAt, archived: t.archived }))}
       activeId={activeId ?? undefined}
       onNew={() => ps.newThread()}
       onPick={(id) => ps.focusThread(id)}
+      onRename={(id, title) => ps.renameThread(id, title)}
+      onPin={(id, pinned) => ps.updateThread(id, { pinned })}
+      onArchive={(id, archived) => ps.updateThread(id, { archived })}
     />
   )
 }

@@ -205,6 +205,12 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN checkpoint_before TEXT;
   ALTER TABLE runs ADD COLUMN checkpoint_after TEXT;
   ALTER TABLE runs ADD COLUMN undone_at INTEGER;
+  `,
+  // v4: el historial puede fijar arriba y archivar conversaciones (de un agente y de Ambos)
+  `
+  ALTER TABLE sessions ADD COLUMN pinned_at INTEGER;
+  ALTER TABLE threads ADD COLUMN pinned_at INTEGER;
+  ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
   `
 ]
 

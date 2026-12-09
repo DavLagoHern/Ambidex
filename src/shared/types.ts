@@ -66,6 +66,13 @@ export type ResetCreditOutcome = 'reset' | 'alreadyRedeemed' | 'nothingToReset' 
 
 export const USAGE_REFRESH_MS = 30 * 60_000
 
+export function limitWindowState(limits: AgentLimits, window: LimitWindow, now: number) {
+  if (window.resetsAt !== undefined && window.resetsAt * 1000 <= now) return 'expired'
+  if (!Number.isFinite(window.usedPercent) || window.usedPercent < 0 || window.usedPercent > 100) return 'unknown'
+  if (limits.refreshError || !Number.isFinite(limits.updatedAt) || now - limits.updatedAt > USAGE_REFRESH_MS + 5 * 60_000) return 'historical'
+  return 'current'
+}
+
 export interface TurnUsage {
   inputTokens: number
   outputTokens: number
@@ -89,11 +96,18 @@ export const emptyTotals = (): SessionTotals => ({ input: 0, output: 0, cached: 
 
 // ---------- eventos de los CLI (normalizados) ----------
 
+export interface BackgroundAgent {
+  id: string
+  label: string
+  kind: 'agent' | 'task'
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+}
+
 export type AgentEvent =
   | { kind: 'session'; sessionId: string; model?: string }
   | { kind: 'text'; text: string; streaming?: boolean }
   | { kind: 'thinking'; text: string }
-  | { kind: 'tool'; id: string; name: string; input: string; status: 'running' | 'done' | 'error'; output?: string; images?: string[] }
+  | { kind: 'tool'; id: string; name: string; input: string; status: 'running' | 'done' | 'error'; output?: string; images?: string[]; subagent?: BackgroundAgent }
   | { kind: 'files'; id: string; files: { path: string; change: string }[] }
   | { kind: 'todo'; items: { text: string; done: boolean }[] }
   | { kind: 'usage'; usage: TurnUsage }
@@ -109,7 +123,7 @@ export type ChatItem =
   | { id: string; type: 'user'; text: string; context?: string; route?: RouteDecision; images?: string[]; at: number; steering?: boolean }
   | { id: string; type: 'assistant'; text: string; streaming?: boolean; at?: number }
   | { id: string; type: 'thinking'; text: string; at?: number }
-  | { id: string; type: 'tool'; toolId: string; name: string; input: string; status: 'running' | 'done' | 'error'; output?: string; images?: string[]; at?: number }
+  | { id: string; type: 'tool'; toolId: string; name: string; input: string; status: 'running' | 'done' | 'error'; output?: string; images?: string[]; at?: number; subagent?: BackgroundAgent }
   | { id: string; type: 'files'; files: { path: string; change: string }[]; at?: number }
   | { id: string; type: 'todo'; items: { text: string; done: boolean }[]; at?: number }
   | { id: string; type: 'usage'; usage: TurnUsage; at?: number }
@@ -143,6 +157,9 @@ export interface SessionMeta {
   runId?: string
   threadId?: string
   orchestrationId?: string
+  // fijada arriba del historial (cuándo, para mantener el orden en que se fijaron) y archivada
+  pinnedAt?: number
+  archived?: boolean
 }
 
 export interface QueuedMessage {
@@ -165,6 +182,15 @@ export interface ThreadMeta {
   createdAt: number
   updatedAt: number
   sessions: Partial<Record<AgentId, string>>
+  pinnedAt?: number
+  archived?: boolean
+}
+
+// renombrar, fijar o archivar una conversación desde el historial
+export interface HistoryPatch {
+  title?: string
+  pinned?: boolean
+  archived?: boolean
 }
 
 // Tipos de tarea del enrutado: los de serie y los que añada el usuario (Ajustes → Motor de enrutado)
@@ -288,6 +314,8 @@ export interface SessionCreate {
 
 export interface SessionPatch {
   title?: string
+  pinned?: boolean
+  archived?: boolean
   model?: string
   effort?: string
   permission?: Permission

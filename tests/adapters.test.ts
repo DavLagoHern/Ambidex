@@ -40,6 +40,14 @@ describe('Claude Code (stream-json real, v2.1.316)', () => {
     expect(text.filter((t) => !t.streaming).at(-1)?.text).toBe('HOLA')
   })
 
+  it('conserva los límites comunicados, incluido Fable, y omite porcentajes desconocidos', () => {
+    const parser = claudeAdapter.createParser()
+    const parse = (unifiedWindows: object) => parser.onLine(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows } }))
+    expect(parse({ five_hour: {}, seven_day: { utilization: 0 }, seven_day_fable: { utilization: 0.06 } }))
+      .toMatchObject([{ kind: 'limits', limits: { windows: [{ label: 'Semana', usedPercent: 0 }, { label: 'Semana Fable', usedPercent: 6 }] } }])
+    expect(parse({ five_hour: {} })).toEqual([])
+  })
+
   it('emite límites de uso y consumo del turno', () => {
     const limits = evs.find((e) => e.kind === 'limits') as Extract<AgentEvent, { kind: 'limits' }>
     expect(limits.limits.windows).toEqual([

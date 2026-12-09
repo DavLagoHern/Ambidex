@@ -67,6 +67,7 @@ export function reduceEvent(items: ChatItem[], ev: AgentEvent, ctx: ReduceContex
         status: ev.status,
         output: ev.output,
         images: ev.images,
+        subagent: ev.subagent,
         at: idx >= 0 ? items[idx].at : ctx.now
       }
       if (idx >= 0) replace(idx, item)
@@ -115,12 +116,12 @@ export function finalizeTurn(items: ChatItem[], interrupted: boolean): ChatItem[
   const changed: ChatItem[] = []
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]
-    if (it.type === 'user') break
+    if (it.type === 'user' && !it.steering) break
     if (it.type === 'assistant' && it.streaming) {
       items[i] = { ...it, streaming: false }
       changed.push(items[i])
     } else if (it.type === 'tool' && it.status === 'running') {
-      items[i] = { ...it, status: interrupted ? 'error' : 'done' }
+      items[i] = { ...it, status: interrupted ? 'error' : 'done', ...(it.subagent ? { subagent: { ...it.subagent, status: interrupted ? 'failed' : 'completed' } } : {}) }
       changed.push(items[i])
     } else if (it.type === 'approval' && it.request.state === 'pending') {
       items[i] = { ...it, request: { ...it.request, state: interrupted ? 'cancelled' : 'expired' } }

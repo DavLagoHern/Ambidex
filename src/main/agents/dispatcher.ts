@@ -2,6 +2,7 @@ import type { PushChannel, PushContract } from '@shared/ipc'
 import type { AgentId, AgentModel, ChatItem, ModelTier, QueuedMessage, RouteDecision, SessionMeta, Settings, ThreadMeta } from '@shared/types'
 import { AGENT_NAMES, DEFAULT_MODEL_POLICY, DEFAULT_ROUTE_PREFS } from '@shared/types'
 import { titleFromPrompt } from '@shared/chat'
+import { limitWindowState } from '@shared/types'
 import { AGENT_REFERENCE, CONTINUATION_CONFIRMATION, aiRoutePrompt, Classification, clearTaskCategory, decideRoute, difficultyCriteria, EFFORT_CONFIDENCE, EFFORT_NAMES, explicitDelegation, analyzeRoutePrompt, pickEffort, pickModel, weeklyHeadroom, LIGHT_MODEL_USAGE, requestsComputerControl, requestsImageGeneration, RouteContext, routeCategories, TIER_LABELS } from '@shared/router'
 import type { Store } from '../db/store'
 import type { SessionService } from './service'
@@ -100,8 +101,10 @@ export class Dispatcher {
     const s = this.d.settings()
     const limits = this.d.store.getLimits()
     const usage: Partial<Record<AgentId, number>> = {}
+    const now = Date.now()
     for (const a of ['claude', 'codex'] as AgentId[]) {
-      const w = limits[a]?.windows
+      const reading = limits[a]
+      const w = reading?.windows.filter(window => limitWindowState(reading, window, now) === 'current')
       if (w?.length) usage[a] = Math.max(...w.map((x) => x.usedPercent))
     }
     return {
@@ -383,6 +386,11 @@ export class Dispatcher {
       const want = opts.agent ?? mention ?? (delegated && this.d.available(delegated) ? delegated : undefined)
       if (want ? busy.includes(want) : busy.length > 0) {
         const agent = want ?? busy[0]
+        const current = this.sessionOf(thread, agent)!
+        // Con hijos activos, seguir hablando con su principal sin Jev ni otra sesión.
+        if (this.d.service.hasActiveSubagents?.(current.id) && await this.d.service.steer(current.id, text, opts.context, opts.images)) {
+          return { sessionId: current.id, steered: true, decision: { agent, reason: `Continuar con ${AGENT_NAMES[agent]} mientras trabajan sus subagentes`, method: 'manual' } }
+        }
         const queued = this.d.store.enqueue({ projectId: thread.projectId, threadId, prompt: text, context: opts.context, images: opts.images, agent: want })
         this.pushQueue(thread.projectId)
         // si terminó justo ahora, no se queda esperando

@@ -1,5 +1,6 @@
 import { ChildProcess, execFileSync, spawn } from 'child_process'
 import { basename } from 'path'
+import type { BackgroundAgent } from '@shared/types'
 
 export interface ProcessSpec {
   bin: string
@@ -21,6 +22,7 @@ export interface ExitInfo {
 export interface ProcessHandlers {
   onStdout: (line: string) => void
   onStderr: (line: string) => void
+  onBackgroundAgent?: (agent: BackgroundAgent) => void
 }
 
 export interface AgentProcess {

@@ -761,9 +761,9 @@ export function GitPanel() {
   }
   const dirtyCount = repos.filter((r) => (statuses[r]?.files.length ?? 0) > 0).length
   const pickedList = repos.filter((r) => picked.has(r))
-  // con una selección hecha, el repositorio activo se trabaja dentro de la misma lista (no en un bloque aparte)
-  const multi = pickedList.length > 0
-  const shownList = multi ? repos.filter((r) => picked.has(r) || r === repo) : []
+  // El activo también se muestra; con un único repo visible se usa el panel unitario.
+  const shownList = pickedList.length > 0 ? repos.filter((r) => picked.has(r) || r === repo) : []
+  const multi = shownList.length > 1
   const [heights, setHeight] = useHeights()
   const reposRef = useRef<HTMLDivElement>(null)
   const stagedRef = useRef<HTMLDivElement>(null)
@@ -937,7 +937,6 @@ export function GitPanel() {
         <div className="section sec-repos">
           <div className="section-header" onClick={() => toggle('repos')}>
             {collapsed.repos ? <Icon.chevronRight size={12} /> : <Icon.chevronDown size={12} />} <Icon.git size={12} className="section-icon" /> Repositorios <span className="count">{repos.length}</span>
-            {dirtyCount > 0 && <span className="repo-badge changes" title={`${dirtyCount} repositorios con cambios`}>{dirtyCount} con cambios</span>}
             <span className="row-actions" onClick={(e) => e.stopPropagation()}>
               {dirtyCount > 0 && (
                 <button className="icon-btn" title="Seleccionar todos los repositorios con cambios" onClick={pickDirty}>
@@ -1169,7 +1168,7 @@ export function GitPanel() {
                   </span>
                 )}
               </div>
-              {!collapsed.changes && unstaged.length > 0 && <><div ref={changesRef} className="section-scroll list-scroll" style={{ maxHeight: heights.changes }}>
+              {!collapsed.changes && unstaged.length > 0 && <div ref={changesRef} className="section-scroll list-scroll">
                 {unstaged.map((f) => (
                   <FileRow
                     key={'u' + f.path}
@@ -1184,7 +1183,7 @@ export function GitPanel() {
                     }}
                   />
                 ))}
-              </div>{sash('changes', changesRef)}</>}
+              </div>}
             </div>}
 
             {/* el Grafo va pegado abajo; abierto, se le cambia el alto con el tirador de encima */}

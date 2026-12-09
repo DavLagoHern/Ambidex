@@ -2,7 +2,7 @@ import type {
   AgentId, AgentInfo, AgentLimits, ResetCreditOutcome, AppInfo, AppUpdate, ChatItem, CliUpdate, JevStatus, JevTest, CommitDetail, DevScript, DirEntry, Extensions, ExternalSession, FileContent, GitBranch, GitCommit, GitLogEntry,
   GitStatus, GitWorktree, GrepHit, NativeMenuItem, ProjectMeta, ProjectPatch, QueuedMessage, RouteDecision, RunInfo, RunLogLine,
   SearchHit, SessionCreate, SessionMeta, SessionPatch, Settings, ThreadMeta, UndoFile, WebIssue,
-  ApprovalRequest, ApprovalDecision, ApprovalState, SessionGrant
+  ApprovalRequest, ApprovalDecision, ApprovalState, SessionGrant, HistoryPatch
 } from './types'
 import type { FileChange, OrchStart, Orchestration, PlanTask } from './orchestrator'
 
@@ -124,6 +124,8 @@ export interface IpcContract {
   'threads:list': (projectId: string) => ThreadMeta[]
   'threads:create': (projectId: string) => ThreadMeta
   'threads:rename': (id: string, title: string) => ThreadMeta
+  // fijar arriba o archivar (y desarchivar) una conversación con los dos
+  'threads:update': (id: string, patch: HistoryPatch) => ThreadMeta
   'threads:delete': (id: string) => void
   'threads:preview': (threadId: string | null, text: string) => RouteDecision
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { PushChannel, PushContract } from '@shared/ipc'
 import type { AgentEvent, AgentId, ApprovalRequest, ChatItem, RouteDecision, RunInfo, RunStatus, SessionMeta, SessionTotals } from '@shared/types'
+import { subagentsForTurn } from '@shared/background-agents'
 import { finalizeTurn, reduceEvent, titleFromPrompt } from '@shared/chat'
 import type { Store } from '../db/store'
 import type { Adapter, Parser, RunRequest } from './types'
@@ -127,6 +128,11 @@ export class SessionService {
 
   isRunning(sessionId: string) {
     return this.active.has(sessionId)
+  }
+
+  hasActiveSubagents(sessionId: string) {
+    const run = this.active.get(sessionId)
+    return !!run && subagentsForTurn(run.items).some(a => a.status === 'running')
   }
 
   runningCount() {
@@ -280,6 +286,10 @@ export class SessionService {
     try {
       const processSpec: ProcessSpec = { bin: spec.bin, args: spec.args, cwd: spec.cwd, stdin: spec.stdin, keepOpen: spec.keepOpen, env: { ...this.d.env(), ...spec.env } }
       const handlers: ProcessHandlers = {
+        onBackgroundAgent: subagent => {
+          this.apply(run, { kind: 'tool', id: `background:${subagent.id}`, name: subagent.kind === 'agent' ? 'Subagente' : 'Tarea en segundo plano',
+            input: subagent.label, status: subagent.status === 'running' ? 'running' : subagent.status === 'completed' ? 'done' : 'error', subagent })
+        },
         onStdout: (line) => {
           this.activity(run)
           if (!line.includes('"content_block_delta"')) store.appendLog(runId, 'event', line)

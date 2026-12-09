@@ -1,7 +1,7 @@
 import { UsagePopup } from './UsagePopup'
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import type { AgentId, AgentLimits, DevScript } from '@shared/types'
-import { AGENT_NAMES, AGENTS } from '@shared/types'
+import { AGENT_NAMES, AGENTS, limitWindowState } from '@shared/types'
 import { api } from '../lib/api'
 import { toast, useApp } from '../lib/app-store'
 import { SidebarView, usePS, useStore } from '../lib/project-store'
@@ -59,11 +59,18 @@ function ActivityBar() {
 }
 
 function LimitMini({ agent, limits }: { agent: AgentId; limits?: AgentLimits }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
   if (!limits?.windows.length) return null
+  const windows = limits.windows.filter(w => limitWindowState(limits, w, now) === 'current')
+  if (!windows.length) return <span className="limit-mini" title="Consulta la última lectura en Uso de los planes"><AgentLogo agent={agent} size={11} /> Pendiente de lectura</span>
   return (
-    <span className="limit-mini" title={limits.windows.map((w) => `${w.label}: ${w.usedPercent}% consumido${w.resetsAt ? ` · se reinicia en ${untilText(w.resetsAt)}` : ''}`).join('\n')}>
+    <span className="limit-mini" title={windows.map((w) => `${w.label}: ${w.usedPercent}% consumido${w.resetsAt ? ` · se reinicia en ${untilText(w.resetsAt)}` : ''}`).join('\n')}>
       <AgentLogo agent={agent} size={11} />
-      {limits.windows.slice(0, 2).map((w) => (
+      {windows.slice(0, 2).map((w) => (
         <span key={w.label} className="limit-mini-item">
           <span className="muted">{w.label}</span>
           <span className="meter">

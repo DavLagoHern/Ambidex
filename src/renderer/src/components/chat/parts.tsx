@@ -196,11 +196,24 @@ export function CopyButton({ text, label, title = 'Copiar', className = 'btn gho
 
 // Al final de cada turno: copiar la respuesta y, si cambió ficheros (solo en repositorios de Git, que es donde se
 // hacen las fotos), deshacer los cambios
-export function TurnUndo({ sessionId, at, answer }: { sessionId: string; at: number; answer?: string }) {
+export function TurnUndo({ sessionId, at, answer, replyAgent }: { sessionId: string; at: number; answer?: string; replyAgent?: AgentId }) {
+  const ps = usePS()
   const run = useStore((s) => s.runs.find((r) => r.sessionId === sessionId && r.startedAt === at))
-  if (!run?.undo && !answer) return null
+  if (!run?.undo && !answer && !replyAgent) return null
   return (
     <div className={`turn-undo ${run?.undo === 'done' ? 'done' : ''}`}>
+      {replyAgent && (
+        <button
+          className="btn ghost small"
+          title={`Tu próximo mensaje va directo a ${AGENT_NAMES[replyAgent]}, sin que Jev decida a quién`}
+          onClick={() => {
+            ps.set({ replyTo: replyAgent })
+            window.dispatchEvent(new CustomEvent('focus-composer', { detail: 'auto' }))
+          }}
+        >
+          <Icon.back size={12} /> Responder
+        </button>
+      )}
       {answer && <CopyButton text={answer} label="Copiar respuesta" title="Copiar la respuesta (en Markdown)" />}
       {run?.undo === 'done' && (
         <>
@@ -371,6 +384,8 @@ const Steps = memo(function Steps({ steps, session }: { steps: Step[]; session: 
   for (const t of tools) counts.set(toolName(t.name), (counts.get(toolName(t.name)) ?? 0) + 1)
   const summary = [...counts].sort((a, b) => b[1] - a[1]).map(([n, c]) => (c > 1 ? `${n} ×${c}` : n))
   const label = tools.length ? `${tools.length} ${tools.length === 1 ? 'acción' : 'acciones'}` : `${steps.length} pasos`
+  // Las imágenes generadas (image_gen de Codex…) son resultado, no un paso intermedio: se ven aunque los pasos estén plegados
+  const generated = [...new Set(tools.filter((t) => t.name === 'Imagen').flatMap((t) => t.images ?? []))]
   return (
     <div className={`steps ${open ? 'open' : ''}`}>
       <button className="steps-head" onClick={() => setOpen(!open)} title={open ? 'Ocultar los pasos' : 'Ver los pasos de este turno'}>
@@ -383,6 +398,13 @@ const Steps = memo(function Steps({ steps, session }: { steps: Step[]; session: 
           </span>
         )}
       </button>
+      {!open && generated.length > 0 && (
+        <div className="tool-images steps-images">
+          {generated.map((src) => (
+            <ChatImage key={src} src={src} />
+          ))}
+        </div>
+      )}
       {open && (
         <div className="steps-body">
           {steps.map((it) => (

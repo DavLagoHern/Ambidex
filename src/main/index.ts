@@ -609,6 +609,11 @@ function handlers(): Handlers {
       for (const sid of Object.values(t.sessions)) if (sid) store.updateSession(sid, { title: t.title })
       return t
     },
+    'threads:update': (id, patch) => {
+          const t = store.updateThread(id, { title: patch.title, pinned: patch.pinned, archived: patch.archived })
+          if (patch.title) for (const sid of Object.values(t.sessions)) if (sid) store.updateSession(sid, { title: t.title })
+          return t
+        },
     'threads:delete': (id) => {
       const t = store.getThread(id)
       if (t && Object.values(t.sessions).some((sid) => sid && service.isRunning(sid))) throw new Error('Detén los agentes antes de borrar la conversación')

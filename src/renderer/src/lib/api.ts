@@ -94,6 +94,7 @@ export const api = {
     list: bind('threads:list'),
     create: bind('threads:create'),
     rename: bind('threads:rename'),
+    update: bind('threads:update'),
     remove: bind('threads:delete'),
     preview: bind('threads:preview'),
     send: bind('threads:send')
