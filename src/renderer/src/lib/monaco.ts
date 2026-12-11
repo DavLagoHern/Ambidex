@@ -1,5 +1,7 @@
 import * as monaco from 'monaco-editor'
 import { loader } from '@monaco-editor/react'
+import { findPathRefs, resolvePathRef } from '@shared/path-links'
+import { relPath } from './utils'
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker'
 import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker'
@@ -91,3 +93,56 @@ loader.config({ monaco })
 export const monacoTheme = (theme: 'dark' | 'light') => (theme === 'dark' ? 'ambidex-dark' : 'ambidex-light')
 
 export { monaco }
+
+// ---------- ⌘+clic en rutas a ficheros (imports, «src/a.ts:12»…) ----------
+// Cada editor de fichero registra su modelo con el workspace, la lista de ficheros y cómo abrir uno
+export interface PathLinkOwner {
+  ws: string
+  files: () => Promise<string[]>
+  open: (path: string, line?: number) => void
+}
+const owners = new Map<string, PathLinkOwner>()
+const LINK_SCHEME = 'ambidex-file'
+
+export function registerPathLinks(model: monaco.editor.ITextModel | null, owner: PathLinkOwner): () => void {
+  if (!model) return () => {}
+  const key = model.uri.toString()
+  owners.set(key, owner)
+  return () => owners.get(key) === owner && owners.delete(key)
+}
+
+monaco.languages.registerLinkProvider('*', {
+  async provideLinks(model) {
+    const owner = owners.get(model.uri.toString())
+    if (!owner || model.getLineCount() > 20000) return { links: [] }
+    const from = relPath(owner.ws, model.uri.path)
+    const files = new Set(await owner.files())
+    const links: monaco.languages.ILink[] = []
+    for (let n = 1; n <= model.getLineCount(); n++) {
+      const text = model.getLineContent(n)
+      if (text.length > 2000 || !/[/.]/.test(text)) continue
+      for (const ref of findPathRefs(text)) {
+        const hit = resolvePathRef(ref.spec, from, files)
+        if (!hit) continue
+        links.push({
+          range: new monaco.Range(n, ref.start + 1, n, ref.end + 1),
+          url: monaco.Uri.from({ scheme: LINK_SCHEME, path: `/${hit.path}`, fragment: hit.line ? String(hit.line) : '' }),
+          tooltip: `Abrir ${hit.path}${hit.line ? `:${hit.line}` : ''}`
+        })
+      }
+    }
+    return { links }
+  }
+})
+
+monaco.editor.registerLinkOpener({
+  async open(uri) {
+    if (uri.scheme !== LINK_SCHEME) return false
+    // el editor con el foco es el que pidió abrirlo
+    const ed = monaco.editor.getEditors().find((e) => e.hasTextFocus() || e.hasWidgetFocus())
+    const owner = owners.get(ed?.getModel()?.uri.toString() ?? '') ?? [...owners.values()].at(-1)
+    if (!owner) return false
+    owner.open(`${owner.ws}${uri.path}`, uri.fragment ? Number(uri.fragment) : undefined)
+    return true
+  }
+})

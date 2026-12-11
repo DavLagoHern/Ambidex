@@ -5,7 +5,7 @@ import Editor, { type OnMount } from '@monaco-editor/react'
 import type { FileContent } from '@shared/types'
 import { api } from '../lib/api'
 import { attempt, toast, useApp } from '../lib/app-store'
-import { monacoTheme } from '../lib/monaco'
+import { monacoTheme, registerPathLinks } from '../lib/monaco'
 import { Tab, usePS, useStore } from '../lib/project-store'
 import { errMsg, langFor } from '../lib/utils'
 import { Icon } from './Icons'
@@ -162,6 +162,7 @@ function TextEditor({ tab, visible }: { tab: Extract<Tab, { kind: 'file' }>; vis
           editor.layout()
           editor.render(true)
           editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save(editor.getValue()))
+          editor.onDidDispose(registerPathLinks(editor.getModel(), { ws: ps.state.workspace, files: () => ps.fileList(), open: (p, line) => ps.openFile(p, line) }))
           editor.onDidDispose(onSelectAll(editor.getDomNode(), () => editor.trigger('menu', 'editor.action.selectAll', null)))
           if (tab.line) {
             editor.revealLineInCenter(tab.line)
